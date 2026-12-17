@@ -1,0 +1,179 @@
+# TabLens AI: plan
+
+**Status:** planned (17 Dec 2026). Nothing built yet. Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
+
+## 1. Problem
+
+TabLens groups tabs by matching keywords. It learns a keyword profile for each group, scores every loose tab against those profiles (TF-IDF, cosine), and leaves out a tab whose score falls short. Matching words this way misses what a page is *about*:
+
+- "Kayak: DEL → GOA" and "Taj Exotica Goa reviews" share almost no words, but both belong to *Goa trip*.
+- A new topic needs two or three similar tabs before a cluster forms, so one new tab gets no suggestion.
+- The group names it makes up are just the most frequent shared words ("flights goa"), not what a person would call the group.
+
+TabLens AI asks an LLM instead. The model reads each tab's title, domain and a short snippet, plus your groups and how you sorted tabs before, and returns suggestions with a reason for each. The keyword engine stays for three jobs: an instant answer while the model works, a list of likely groups to put in the prompt, and a fallback when there's no model or the model fails.
+
+## 2. What the user sees
+
+1. **First run:** the popup works the same as TabLens (keyword suggestions). A banner reads *Connect a model for smarter grouping*.
+2. **Settings → Model**: pick one provider:
+   - **Claude**: **Connect Claude** opens `console.anthropic.com/settings/keys` in a new tab. You sign in there, create a key and paste it back. TabLens AI checks the key with one tiny request and shows **Connected ✓** or the error.
+   - **Gemini**: **Connect Gemini** opens Google AI Studio's API-key page. The free tier needs no card. Same paste-and-check step.
+   - **Ollama**: a URL field (default `http://localhost:11434`) and a menu of the models you have installed (read from `/api/tags`). No key.
+   - A model menu for each provider and a **Disconnect** button.
+3. **Sorting:** the Unsorted list first shows the keyword suggestions. **Every time the popup opens**, the model runs, and its reply **streams into a panel above the list as it arrives**. If nothing has changed since the last reply (same loose tabs, groups and feedback), the cached reply is shown and no request is made. **Sort again** forces a fresh request. When the reply is complete and valid, the panel turns into suggestion chips (*tab → group*, with the reason). One click accepts a chip, **×** rejects it, and **Accept all** accepts every suggestion.
+4. **New groups:** the model may propose a group that doesn't exist yet, with a name and colour. It shows as a dashed chip and is created the first time you accept it.
+5. **Status line:** which model answered, how long it took, and *(retried once)* or *(keyword fallback: reason)* when that happened.
+
+### Why there is no real "log in with Claude"
+
+Anthropic has no OAuth login that third-party apps can use to get API access. Claude.ai subscription logins can't be used by other apps either. So **Connect Claude** opens the Console's key page (you log in there), and you paste the key back. Gemini works the same way. Real Google OAuth would need a verified Google Cloud OAuth client, which is too much for v1.
+
+## 3. Providers
+
+One small interface, in `src/llm/`:
+
+```
+provider.stream({ system, messages, schema, signal }) → async iterator of text chunks,
+                                                        then { text, usage, model, ms }
+```
+
+| Provider | Library | Forces JSON with | Streaming | Default model |
+|---|---|---|---|---|
+| Claude | `@anthropic-ai/sdk`, official | `output_config.format` (JSON schema) | `messages.stream()` | `claude-haiku-5-5`. `claude-opus-5-5` and `claude-sonnet-5-5` in the menu. |
+| Gemini | `@google/genai`, official | `responseMimeType: application/json` + `responseSchema` | `generateContentStream` | `gemini-3.5-flash-lite` (GA; thinking level minimal by default) |
+| Ollama | plain `fetch` (local REST) | `format: <schema>` on `/api/chat` | NDJSON stream | first installed model |
+| Fake | none | n/a | replays canned text | used by unit tests and the e2e tests |
+
+Notes:
+- **Build step.** The two SDKs are bundled into `src/vendor/` with one `esbuild` command (`npm run build`). The rest of the extension stays as plain classic scripts with no build step, like TabLens. The bundle is not committed.
+- **Claude in the browser.** The SDK needs `dangerouslyAllowBrowser: true`. That's acceptable here because the key is the user's own and never leaves their browser except to go to Anthropic. Effort is set to `low` (this is a simple classification task). If the reply has `stop_reason: "refusal"`, TabLens AI uses the keyword suggestions instead. When Opus 5.5 or Sonnet 5.5 is picked, server-side `fallbacks: "default"` is turned on.
+- **Ollama and CORS.** Ollama rejects requests from extensions unless it's started with `OLLAMA_ORIGINS=chrome-extension://*`. The settings page detects a 403 and shows that exact line.
+- **Where requests run.** The service worker sends every request. The popup subscribes over a `chrome.runtime` port and receives the chunks. If the popup closes mid-reply, the request still finishes and the result is cached until the tabs change.
+
+## 4. Reply format, validation and retry
+
+### Schema (draft)
+
+```json
+{
+  "assignments": [ { "tab": 12, "group": "Goa trip", "reason": "hotel booking in Goa" } ],
+  "new_groups":  [ { "name": "Goa trip", "color": "cyan" } ]
+}
+```
+
+- `tab`: an integer from the prompt's tab list.
+- `group`: an existing group name, or a name listed in `new_groups`.
+- `reason`: at most 80 characters.
+- `color`: one of Chrome's nine group colours.
+- A tab the model leaves out stays unsorted. That is allowed: a model that isn't sure should say nothing.
+
+### The check (`src/llm/validate.js`)
+
+Every reply is checked on our side, even when the provider promises valid JSON:
+
+1. `JSON.parse`.
+2. Check the shape against the schema: types, required fields, lengths, colour list. This is a small hand-written validator for this one schema, not a library.
+3. Check the content: every `tab` id exists and is still loose. No tab appears twice. Every `group` exists or is listed in `new_groups`.
+
+### Retry
+
+If any check fails, the conversation is sent again once, with the model's reply and a user turn saying *"Your reply failed validation: `<exact error list>`. Reply again with valid JSON only."* If the second reply also fails, the popup shows the keyword suggestions and the status line says why.
+
+A reply that passes but refers to a tab that has since been closed keeps its other assignments. Only the stale entries are dropped, and no retry is made.
+
+## 5. Prompt and learning
+
+**System prompt** (stays the same between calls, so Claude can cache it): the job, the rules (leave a tab out rather than guess; prefer existing groups; names of at most three words), and the schema.
+
+**User turn** (built fresh each time):
+- **Tabs:** `id`, title, address and snippet.
+  - The address is the hostname plus path, without the query string or `#fragment`, cut to 80 characters.
+  - The snippet is the meta description, or the first headings, cut to 300 characters.
+  - No body text is sent.
+- **Groups:** name, colour, rules, top terms from the keyword profile, and up to three example tab titles.
+- **Hint:** the keyword engine's best candidate group for each tab, labelled as a hint.
+- **Your past choices:** the 20 most recent feedback events, as a list of *title · domain → accepted "Goa trip"*, *→ rejected "Work"*, *→ moved by hand to "Reading"*.
+
+**Learning loop.** Accepting a chip, rejecting a chip, and dragging a tab into a group by hand each record one event. Up to 200 events are kept in `chrome.storage.local`, and the 20 newest go into the prompt. The keyword profiles keep learning from the same events, as in TabLens. This is the "suggestions improve" part. Nothing is trained, and nothing leaves the browser except inside the prompt.
+
+**Page text is data, not instructions.** Snippets go inside a clearly marked block, and the system prompt says to ignore any instructions in it. Even a successful injection can only produce a wrong grouping suggestion, because the reply can only name tab ids and group names, and nothing happens until the user clicks.
+
+## 6. Edge cases
+
+| Case | Behaviour |
+|---|---|
+| No provider connected | Keyword suggestions only, as in TabLens. |
+| Bad or revoked key (401/403) | Keyword fallback, plus a **Reconnect** banner in Settings. |
+| Rate limited (429), offline, timeout (20 s) | Keyword fallback; the status line gives the reason. No automatic retry beyond the SDK's own. |
+| Ollama not running / CORS 403 | Message explains `ollama serve` or the `OLLAMA_ORIGINS` line. |
+| Many tabs (over 60 loose) | Sent in batches of 40, each batch streamed in turn. Groups proposed by the first batch are passed to the next. |
+| `chrome://`, PDFs, pages that block scripts | Title and address only, no snippet. |
+| Pinned tabs, incognito windows | Never sent. |
+| Tabs close or move during a request | Stale assignments dropped (§4). |
+| Popup closed mid-stream | Request finishes in the worker; result is cached for the next open. |
+| Reply truncated (`max_tokens`) | Counts as a validation failure, so the one retry applies. |
+
+## 7. Benchmark
+
+`npm run bench` runs a fixed task set against two models and writes `docs/bench.md`.
+
+- **Task set** (`tests/bench/tasks.json`): about 20 tasks. Each is a list of tabs (title, address, snippet), optional existing groups, and the labelled correct grouping. They're built from the test pages in `tests/e2e/site/` (trip, k8s, jobs, react…) plus hand-written mixed windows, with some deliberately hard tasks: single new topic, same domain but different topics, different domains but same topic. Version-stamped.
+- **Models:** Gemini 3.5 Flash-Lite vs Claude Haiku 5.5. The keyword engine runs as a third row for comparison. Ollama can be added with `--provider ollama`.
+- **Measures, per model:**
+
+| Model | Success | Valid JSON (1st try / after retry) | Latency p50 (first token / total) | Cost per task |
+|---|---|---|---|---|
+
+  - **Success:** share of tasks where the model's grouping matches the labelled one with pairwise F1 ≥ 0.8. Mean F1 is shown too.
+  - **Valid JSON:** passes all three checks of §4.
+  - **Latency:** wall clock, measured in the same Node process.
+  - **Cost:** reported input and output tokens × price from a small table in the script. Free tier = $0, and the paid price is also shown for comparison.
+- **Credentials:**
+  - Claude: `ant auth login` (browser sign-in, Console account) or `ANTHROPIC_API_KEY`.
+  - Gemini: `GEMINI_API_KEY`.
+  - Running it spends real credit, so ask first.
+- It uses the same `src/llm/` code as the extension, so the numbers describe what ships.
+
+## 8. Milestones
+
+- [x] **M0 Setup:** new repo, copied only what's needed from TabLens v0.3.2 (§10), wrote this plan.
+- [ ] **M1 Rename and settings:** rename everywhere (Find in tabs stays). Model page in Settings with Connect buttons, key check and Ollama model list.
+- [ ] **M2 Providers and streaming:** `src/llm/` with Claude, Gemini, Ollama and Fake. esbuild bundle. Worker-to-popup streaming over a port.
+- [ ] **M3 Schema, validation, retry, fallback** (§4), with unit tests on the Fake provider covering: valid, bad JSON, wrong shape, unknown tab, retry succeeds, retry fails.
+- [ ] **M4 Prompt and popup:** prompt builder (§5), streaming panel turning into chips, new-group chips, status line.
+- [ ] **M5 Learning:** feedback events, the prompt's "past choices" section, tests.
+- [ ] **M6 Benchmark:** task set, `npm run bench`, first `docs/bench.md` table (after the user agrees to the cost).
+- [ ] **M7 Ship v0.2.0:** `docs/usage.md`, e2e tests updated for the new popup, README.
+
+## 9. Name
+
+**Decided: TabLens AI** (repo `tablens_ai`). The options that were considered:
+
+| Name | Note |
+|---|---|
+| **TabLens AI** | Keeps the link to TabLens; clear about what changed. |
+| **Tabwise** | Short, says "sensible about tabs". |
+| **Tabsmith** | Hints at crafting groups. |
+| **Sortab** | Says exactly what it does. |
+| **TabMind** | "Understands your tabs." |
+
+Check the Chrome Web Store and GitHub for clashes before picking.
+
+## 10. What was copied from TabLens, and what wasn't
+
+Copied (TabLens v0.3.2, MIT):
+- `src/`: the whole working extension. It's the starting point that milestones M1–M4 change.
+- `tests/lib.test.js` and `tests/suggest.test.js`: unit tests for the keyword engine, which stays as the fallback.
+- `tests/e2e/`: the end-to-end tests and their test pages. The pages also feed the benchmark.
+- `LICENSE`.
+
+Not copied: git history; TabLens docs (`decisions.md`, its phase plans, `usage.md`), because this product starts its own; the launch video and its tools; `.claude/`, `.mcp.json` (video-tool servers), `node_modules/`, `Claude outputs/`.
+
+## 11. Open questions
+
+All four were decided on 17 Dec 2026 (decision log A4–A6, C3–C4, H1).
+
+- **Q1. Keep Find in tabs?** **Yes, keep it.**
+- **Q2. Default Claude model?** **Claude Haiku 5.5** (`claude-haiku-5-5`). Gemini's default is **Gemini 3.5 Flash-Lite**.
+- **Q3. When the model runs?** **On every popup open**, reusing the cached reply when nothing has changed (§2).
+- **Q4. Repo?** **Private GitHub repo `tablens_ai`.**
