@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>TabLens</title>
+  <title>TabLens AI</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
@@ -92,6 +92,32 @@
   <!-- ============ SETTINGS ============ -->
   <section id="panel-settings" class="panel settings" hidden>
     <button id="s-back" class="backbtn"><svg><use href="#i-back"/></svg>Settings</button>
+    <div class="model">
+      <div class="sec">Model</div>
+      <label class="mrow">Group tabs with
+        <select id="m-provider" aria-label="Model provider">
+          <option value="none">Keywords only (no model)</option>
+          <option value="claude">Claude</option>
+          <option value="gemini">Gemini</option>
+          <option value="ollama">Ollama, on this computer</option>
+        </select>
+      </label>
+      <div class="mrow" id="m-keyrow" hidden>
+        <button id="m-connect" class="btn small">Connect</button>
+        <input id="m-key" class="minp" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API key" aria-label="API key" />
+      </div>
+      <div class="mrow" id="m-urlrow" hidden>
+        <input id="m-url" class="minp" type="url" spellcheck="false" aria-label="Ollama address" />
+      </div>
+      <label class="mrow" id="m-modelrow" hidden>Model
+        <select id="m-model" aria-label="Model"></select>
+      </label>
+      <div class="mrow" id="m-actions" hidden>
+        <button id="m-check" class="btn small primary">Save and check</button>
+        <button id="m-disconnect" class="textbtn danger">Disconnect</button>
+      </div>
+      <p id="m-state" class="hint" role="status"></p>
+    </div>
     <label class="check"><input type="checkbox" id="s-inbox" /> Put new tabs that aren't in a group into “Unsorted”</label>
     <label class="check"><input type="checkbox" id="s-suggest" /> Remember my groups and suggest where tabs go</label>
     <label class="check"><input type="checkbox" id="s-pinned" /> Leave pinned tabs out of groups</label>
@@ -107,7 +133,7 @@
       <p class="hint" id="s-profiles-empty">None yet. Groups you make with a name and 2 or more tabs show up here.</p>
     </div>
     <dl class="keys">
-      <dt>Open TabLens</dt><dd><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></dd>
+      <dt>Open TabLens AI</dt><dd><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></dd>
       <dt>Open with your last search</dt><dd><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></dd>
     </dl>
     <p class="hint">Change shortcuts at chrome://extensions/shortcuts</p>
@@ -115,7 +141,7 @@
       <span id="s-stats"></span>
       <button id="s-clear" class="btn">Clear saved page text</button>
     </div>
-    <p class="hint">Page text is kept only in this browser. TabLens never sends anything over the network.</p>
+    <p class="hint">Page text is kept only in this browser. With no model connected, nothing leaves it. A connected model gets tab titles, addresses and short snippets, never the full page.</p>
   </section>
 
   <footer class="foot">
@@ -125,6 +151,7 @@
     <button class="iconbtn" id="settings-btn" title="Settings" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
   </footer>
 
+  <script src="../llm/connect.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

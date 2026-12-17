@@ -4,10 +4,14 @@
   "private": true,
   "description": "Chrome extension: LLM tab grouping (Claude, Gemini or Ollama) with an on-device keyword fallback.",
   "scripts": {
-    "test": "node tests/lib.test.js && node tests/suggest.test.js",
-    "test:e2e": "node tests/e2e/run.js && node tests/e2e/phase2.js"
+    "build": "esbuild src/llm/sdk-entry.mjs --bundle --format=iife --platform=browser --minify --legal-comments=none --outfile=src/vendor/sdk.js",
+    "test": "node tests/lib.test.js && node tests/suggest.test.js && node tests/connect.test.js",
+    "test:e2e": "npm run build && node tests/e2e/run.js && node tests/e2e/phase2.js && node tests/e2e/model.js"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "@google/genai": "^3.11.1",
+    "esbuild": "^0.28.2",
     "playwright": "^1.50.0"
   }
 }

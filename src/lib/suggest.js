@@ -1,4 +1,4 @@
-// TabLens Phase 2: remembered groups ("profiles") and group suggestions.
+// TabLens AI: remembered groups ("profiles") and group suggestions.
 // Pure functions only (no chrome.* calls), so they run in the worker and in tests.
 (function (g) {
   const TL = (g.TL = g.TL || {});

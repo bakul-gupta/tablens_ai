@@ -1,4 +1,4 @@
-// TabLens: tokenizer shared by background, popup and tests.
+// TabLens AI: tokenizer shared by background, popup and tests.
 // Classic script: attaches to globalThis.TL so it works with importScripts,
 // <script> tags and chrome.scripting file injection without a build step.
 (function (g) {

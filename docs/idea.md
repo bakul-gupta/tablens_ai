@@ -1,6 +1,6 @@
 # TabLens AI: plan
 
-**Status:** planned (17 Dec 2026). Nothing built yet. Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
+**Status:** building. M1 done in v0.1.0 (17 Dec 2026); M2 next. Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
 
 ## 1. Problem
 
@@ -18,6 +18,7 @@ TabLens AI asks an LLM instead. The model reads each tab's title, domain and a s
 2. **Settings → Model**: pick one provider:
    - **Claude**: **Connect Claude** opens `console.anthropic.com/settings/keys` in a new tab. You sign in there, create a key and paste it back. TabLens AI checks the key with one tiny request and shows **Connected ✓** or the error.
    - **Gemini**: **Connect Gemini** opens Google AI Studio's API-key page. The free tier needs no card. Same paste-and-check step.
+   - *Changed in v0.1.0:* the Claude key page is now `https://platform.claude.com/keys/api-keys` (the Console address redirects there), and the check lists models instead of sending a request, so it costs no tokens (decisions C5, C7).
    - **Ollama**: a URL field (default `http://localhost:11434`) and a menu of the models you have installed (read from `/api/tags`). No key.
    - A model menu for each provider and a **Disconnect** button.
 3. **Sorting:** the Unsorted list first shows the keyword suggestions. **Every time the popup opens**, the model runs, and its reply **streams into a panel above the list as it arrives**. If nothing has changed since the last reply (same loose tabs, groups and feedback), the cached reply is shown and no request is made. **Sort again** forces a fresh request. When the reply is complete and valid, the panel turns into suggestion chips (*tab → group*, with the reason). One click accepts a chip, **×** rejects it, and **Accept all** accepts every suggestion.
@@ -137,13 +138,22 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 ## 8. Milestones
 
 - [x] **M0 Setup:** new repo, copied only what's needed from TabLens v0.3.2 (§10), wrote this plan.
-- [ ] **M1 Rename and settings:** rename everywhere (Find in tabs stays). Model page in Settings with Connect buttons, key check and Ollama model list.
+- [x] **M1 Rename and settings:** rename everywhere (Find in tabs stays). Model page in Settings with Connect buttons, key check and Ollama model list.
 - [ ] **M2 Providers and streaming:** `src/llm/` with Claude, Gemini, Ollama and Fake. esbuild bundle. Worker-to-popup streaming over a port.
 - [ ] **M3 Schema, validation, retry, fallback** (§4), with unit tests on the Fake provider covering: valid, bad JSON, wrong shape, unknown tab, retry succeeds, retry fails.
 - [ ] **M4 Prompt and popup:** prompt builder (§5), streaming panel turning into chips, new-group chips, status line.
 - [ ] **M5 Learning:** feedback events, the prompt's "past choices" section, tests.
 - [ ] **M6 Benchmark:** task set, `npm run bench`, first `docs/bench.md` table (after the user agrees to the cost).
 - [ ] **M7 Ship v0.2.0:** `docs/usage.md`, e2e tests updated for the new popup, README.
+
+### What's built (M1, v0.1.0)
+
+- **Rename:** everything a person sees says TabLens AI; internal ids stay (A7).
+- **Settings → Model** (screenshot: `docs/screens/settings-model.png`): provider menu (keywords only, Claude, Gemini, Ollama), Connect button, key or address field, model menu, **Save and check**, **Disconnect**, and a status line.
+- **`src/llm/connect.js`:** provider list, defaults, the check, and plain-language error messages.
+- **`src/llm/sdk-entry.mjs` → `npm run build` → `src/vendor/sdk.js`** (B1, B2).
+- **Tests:** `tests/connect.test.js` (11 unit tests with fake SDKs and a fake fetch) and `tests/e2e/model.js` (15 checks in Chrome, with faked provider answers; `REAL_NETWORK=1` sends a junk key to the real APIs).
+- **Not yet:** nothing uses the model for grouping. That is M2–M4.
 
 ## 9. Name
 

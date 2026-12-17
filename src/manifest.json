@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "TabLens: group tabs and find text across them",
-  "short_name": "TabLens",
-  "version": "0.3.2",
-  "description": "Group tabs by topic and search the text of every open tab. Works entirely on your device.",
+  "name": "TabLens AI: group tabs with AI and find text across them",
+  "short_name": "TabLens AI",
+  "version": "0.1.0",
+  "description": "Group tabs by topic with Claude, Gemini or a local Ollama model, and search the text of every open tab.",
   "minimum_chrome_version": "116",
   "permissions": [
     "tabs",
@@ -20,7 +20,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "TabLens",
+    "default_title": "TabLens AI",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -39,13 +39,13 @@
       "suggested_key": {
         "default": "Alt+Shift+G"
       },
-      "description": "Open TabLens (Group)"
+      "description": "Open TabLens AI (Group)"
     },
     "open-find": {
       "suggested_key": {
         "default": "Alt+Shift+F"
       },
-      "description": "Open TabLens with your last search"
+      "description": "Open TabLens AI with your last search"
     }
   }
 }

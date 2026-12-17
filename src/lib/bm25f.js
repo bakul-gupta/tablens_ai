@@ -1,4 +1,4 @@
-// TabLens: field-weighted BM25 (BM25F) scorer for keyword grouping.
+// TabLens AI: field-weighted BM25 (BM25F) scorer for keyword grouping.
 (function (g) {
   const TL = (g.TL = g.TL || {});
 

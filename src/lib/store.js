@@ -1,4 +1,4 @@
-// TabLens: tiny IndexedDB wrapper for the page-text index (background only).
+// TabLens AI: tiny IndexedDB wrapper for the page-text index (background only).
 (function (g) {
   const TL = (g.TL = g.TL || {});
   const DB_NAME = "tablens";

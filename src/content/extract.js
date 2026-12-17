@@ -1,4 +1,4 @@
-// TabLens: page extractor. Injected on demand with chrome.scripting.executeScript;
+// TabLens AI: page extractor. Injected on demand with chrome.scripting.executeScript;
 // the value of the last expression is returned to the background worker.
 // Read-only: never modifies the page.
 (() => {

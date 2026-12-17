@@ -1,4 +1,4 @@
-// TabLens: query parser for grouping.
+// TabLens AI: query parser for grouping.
 // Syntax: a b (AND), a|b (OR), -a (exclude), "a b" (phrase), site:x (domain filter).
 // Phrases can be alternatives too: "amazon prime"|netflix
 (function (g) {

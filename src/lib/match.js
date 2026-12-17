@@ -1,4 +1,4 @@
-// TabLens: literal / whole-word / regex matcher used by Find.
+// TabLens AI: literal / whole-word / regex matcher used by Find.
 // Shared by the live page scanner (content/find.js), the cached search in the
 // background worker, and the tests, so all three agree on what "a match" is.
 (function (g) {

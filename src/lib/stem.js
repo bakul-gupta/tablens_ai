@@ -1,4 +1,4 @@
-// TabLens: Porter stemmer (Martin Porter, 1980), compact implementation.
+// TabLens AI: Porter stemmer (Martin Porter, 1980), compact implementation.
 // "classification", "classified", "classify" -> "classifi"
 (function (g) {
   const TL = (g.TL = g.TL || {});

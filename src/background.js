@@ -1,4 +1,4 @@
-// TabLens: background service worker (MV3, classic script).
+// TabLens AI: background service worker (MV3, classic script).
 // Responsibilities: index page text, score tabs for a keyword, create/undo groups,
 // coordinate Find across tabs and reveal matches. Holds no state that matters
 // in memory: anything that must survive the worker sleeping goes to storage.
@@ -248,7 +248,7 @@ async function prevOf(tabs) {
 
 // Put tabs in one group: the given group id, else a same-named group in the window, else a new one.
 async function moveIntoGroup(tabs, { groupId, title, color, windowId }) {
-  const name = (title || "").trim() || "TabLens";
+  const name = (title || "").trim() || "TabLens AI";
   let target = groupId != null ? await chrome.tabGroups.get(groupId).catch(() => null) : null;
   if (target && target.windowId !== windowId) target = null;
   const byId = !!target;
@@ -554,7 +554,7 @@ async function intoInbox(tab, s) {
 
 // ---------------------------------------------------------------- automatic filing (v0.3.2)
 // A group the user switched to "automatic" takes new tabs that match one of its
-// rules straight away, but only while it is open: TabLens never creates a group
+// rules straight away, but only while it is open: TabLens AI never creates a group
 // silently. Two undos of an automatic move switch it off again.
 const AUTO_FILE_KEEP_MS = 10 * 60 * 1000;
 async function autoFileProfiles(s) {
@@ -870,7 +870,7 @@ const handlers = {
 };
 
 // ---------------------------------------------------------------- toolbar icon menu (v0.3.2)
-// Right-click the TabLens icon: sort Unsorted, undo or redo, without opening the popup.
+// Right-click the TabLens AI icon: sort Unsorted, undo or redo, without opening the popup.
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: "tl-sort", title: "Sort Unsorted tabs", contexts: ["action"] });

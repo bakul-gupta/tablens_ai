@@ -1,4 +1,4 @@
-/* TabLens popup. Built to sit inside Chrome: Chrome's toolbar greys, the system
+/* TabLens AI popup. Built to sit inside Chrome: Chrome's toolbar greys, the system
    font Chrome itself uses, Chrome's tab-group colours and find-in-page yellows.
    --group is the colour picked for the next group; it previews the result. */
 :root {
@@ -358,6 +358,14 @@ select.gbtn { color: var(--ink-2); }
 #s-profiles .chev { transform: scaleX(-1); color: var(--ink-3); }
 .dsites { margin: 6px 0 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .check input { margin: 0; accent-color: var(--focus); }
+.model { padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--rule); }
+.model .sec { margin-top: 0; }
+.mrow { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
+.mrow select { font-size: 13px; color: var(--ink); }
+.minp { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 14px; background: var(--paper); font-size: 12.5px; }
+.minp:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
+#m-state.ok { color: var(--ink); }
+#m-state.err { color: #d93025; }
 .keys {
   display: grid;
   grid-template-columns: 1fr auto;

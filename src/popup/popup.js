@@ -1,4 +1,4 @@
-// TabLens popup (Phase 3): one box. Empty, it shows Home (add this tab to a
+// TabLens AI popup: one box. Empty, it shows Home (add this tab to a
 // group, Unsorted tabs); typed, it shows ranked tabs and their text matches in
 // one list. Plus group details and Settings.
 // Page-derived text is always rendered with textContent, never innerHTML.
@@ -635,7 +635,7 @@
   async function saveRules(rules) {
     const r = await send({ type: "setRules", id: dId, rules });
     if (!r || !r.ok) return status((r && r.error) || "Couldn't save the rules.", true);
-    status(r.rules.length ? "Rules saved." : "No rules left. TabLens still suggests by sites and words.");
+    status(r.rules.length ? "Rules saved." : "No rules left. TabLens AI still suggests by sites and words.");
     await loadHome();
     openDetails(dId);
   }
@@ -694,6 +694,7 @@
     const s = await send({ type: "stats" });
     $("s-stats").textContent = s ? "Text saved for " + plural(s.indexed, "page") : "";
     renderProfiles();
+    renderModel();
   }
 
   async function renderProfiles() {
@@ -714,6 +715,87 @@
     $("s-profiles-empty").hidden = list.length > 0;
     $("s-forget-all").hidden = list.length === 0;
   }
+  // ---------- Model (provider, key, model menu). Kept in chrome.storage.local, never sync.
+  let llm = null;
+  const saveLlm = () => chrome.storage.local.set({ llm });
+  const sdkReady = () =>
+    globalThis.TLSDK ? Promise.resolve() : new Promise((ok, fail) => {
+      const sc = document.createElement("script"); // ~900 kB, so only loaded when a check needs it
+      sc.src = "../vendor/sdk.js";
+      sc.onload = ok;
+      sc.onerror = () => fail(new Error("The model libraries are missing. Run npm run build, then reload the extension."));
+      document.head.appendChild(sc);
+    });
+
+  function modelState(text, kind) {
+    const m = $("m-state");
+    m.textContent = text;
+    m.className = "hint" + (kind ? " " + kind : "");
+  }
+
+  async function renderModel() {
+    if (!llm) llm = TL.llmSettings((await chrome.storage.local.get("llm")).llm);
+    const p = llm.provider;
+    const cfg = llm[p];
+    $("m-provider").value = p;
+    $("m-keyrow").hidden = p !== "claude" && p !== "gemini";
+    $("m-urlrow").hidden = p !== "ollama";
+    $("m-modelrow").hidden = $("m-actions").hidden = p === "none";
+    if (p === "none") return modelState("TabLens AI groups by keywords, on this device. Connect a model for smarter grouping.");
+    $("m-connect").textContent = "Connect " + TL.PROVIDERS[p].label;
+    $("m-key").value = cfg.key || "";
+    $("m-url").value = cfg.url || "";
+    const models = cfg.models && cfg.models.length ? cfg.models : TL.PROVIDERS[p].models;
+    const sel = $("m-model");
+    sel.textContent = "";
+    for (const m of models) sel.appendChild(new Option(m.label, m.id));
+    if (cfg.model && !models.some((m) => m.id === cfg.model)) sel.appendChild(new Option(cfg.model, cfg.model));
+    sel.value = cfg.model || (models[0] && models[0].id) || "";
+    $("m-model").disabled = !models.length && !cfg.model;
+    if (cfg.ok) modelState("Connected ✓ " + TL.PROVIDERS[p].label + " is ready.", "ok");
+    else if (p === "ollama") modelState("Start Ollama, then press Save and check.");
+    else modelState("Press Connect " + TL.PROVIDERS[p].label + " to open its key page, create a key, then paste it here.");
+  }
+
+  $("m-provider").addEventListener("change", async (e) => { llm.provider = e.target.value; await saveLlm(); renderModel(); });
+  $("m-connect").addEventListener("click", async () => {
+    await chrome.storage.session.set({ openMode: "settings" }); // the popup closes when the key page opens; come back here
+    chrome.tabs.create({ url: TL.PROVIDERS[llm.provider].keyUrl });
+  });
+  for (const id of ["m-key", "m-url"]) $(id).addEventListener("input", () => { llm[llm.provider].ok = false; modelState("Not checked yet. Press Save and check."); });
+  $("m-model").addEventListener("change", (e) => { llm[llm.provider].model = e.target.value; saveLlm(); });
+  $("m-check").addEventListener("click", async () => {
+    const p = llm.provider;
+    const cfg = llm[p];
+    if (p === "ollama") cfg.url = $("m-url").value.trim();
+    else cfg.key = $("m-key").value.trim();
+    cfg.model = $("m-model").value || cfg.model;
+    $("m-check").disabled = true;
+    modelState("Checking…");
+    let r;
+    try {
+      if (p !== "ollama") await sdkReady();
+      r = await TL.checkProvider(p, cfg);
+    } catch (e) {
+      r = { ok: false, error: e.message };
+    }
+    $("m-check").disabled = false;
+    cfg.ok = r.ok;
+    if (r.ok && p !== "claude") cfg.models = r.models;
+    if (r.ok && !r.models.some((m) => m.id === cfg.model)) cfg.model = r.models[0].id;
+    await saveLlm();
+    await renderModel();
+    if (!r.ok) modelState(r.error, "err");
+  });
+  $("m-disconnect").addEventListener("click", async () => {
+    const p = llm.provider;
+    Object.assign(llm[p], { key: "", ok: false, models: [] });
+    llm.provider = "none";
+    await saveLlm();
+    renderModel();
+    status(TL.PROVIDERS[p].label + " disconnected. Grouping uses keywords.");
+  });
+
   $("s-forget-all").addEventListener("click", async () => { await send({ type: "forgetProfile", id: null }); renderProfiles(); loadHome(); });
   $("s-inbox").addEventListener("change", async (e) => { settings = await send({ type: "setSettings", patch: { inboxEnabled: e.target.checked } }); loadHome(); });
   $("s-suggest").addEventListener("change", async (e) => { settings = await send({ type: "setSettings", patch: { suggestEnabled: e.target.checked } }); loadHome(); });
@@ -788,7 +870,8 @@
     // Alt+Shift+F opens with the last search
     const { openMode } = await chrome.storage.session.get("openMode");
     if (openMode) chrome.storage.session.remove("openMode");
-    if (openMode === "find" && lastFind && lastFind.query) {
+    if (openMode === "settings") openSettings();
+    else if (openMode === "find" && lastFind && lastFind.query) {
       $("q").value = lastFind.query;
       $("q").select();
       search();

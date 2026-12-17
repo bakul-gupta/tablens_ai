@@ -1,4 +1,4 @@
-// TabLens: live Find scanner + highlighter. Injected after lib/match.js.
+// TabLens AI: live Find scanner + highlighter. Injected after lib/match.js.
 // Exposes window.__tablens.{scan, reveal, clear} in the extension's isolated world.
 // Highlights use the CSS Custom Highlight API, so the page's DOM is never edited
 // (only a small floating bar is added, inside a shadow root).
@@ -172,7 +172,7 @@
     const wrap = document.createElement("div");
     wrap.className = "bar";
     wrap.setAttribute("role", "toolbar");
-    wrap.setAttribute("aria-label", "TabLens find in all tabs");
+    wrap.setAttribute("aria-label", "TabLens AI find in all tabs");
     const span = (cls) => { const e = document.createElement("span"); e.className = cls; wrap.appendChild(e); return e; };
     const btn = (icon, label, fn) => {
       const b = document.createElement("button");
@@ -184,7 +184,7 @@
       return b;
     };
     const q = span("q");
-    q.title = "Searching all open tabs (TabLens)";
+    q.title = "Searching all open tabs (TabLens AI)";
     const n = span("n");
     span("sep");
     btn("up", "Previous match (Shift+Enter)", () => step(-1));

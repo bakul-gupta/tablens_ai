@@ -6,12 +6,13 @@ A Chrome extension that groups your tabs with an LLM: Claude (Haiku 5.5 by defau
 
 This is a new product, started from the code of [TabLens](https://github.com/bakul-gupta/tablens) v0.3.2 (MIT). It has its own repo, versions and decision log.
 
-**Status:** plan written, nothing built yet. See [docs/idea.md](docs/idea.md).
+**Status:** v0.1.0, milestone M1 done: renamed, and Settings can connect Claude, Gemini or Ollama. Grouping with the model comes in M2–M4. See [docs/idea.md](docs/idea.md).
 
 ## Install (developer mode)
 
-1. Open `chrome://extensions` and turn on **Developer mode**.
-2. Click **Load unpacked** and choose the [`src/`](src/) folder.
+1. `npm install && npm run build` (bundles the Claude and Gemini libraries into `src/vendor/sdk.js`).
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and choose the [`src/`](src/) folder.
 
 ## Repository layout
 
@@ -21,15 +22,16 @@ tests/   unit tests, end-to-end tests and the test pages used for the benchmark
 docs/    plan and decision log
 ```
 
+- [docs/usage.md](docs/usage.md): install, connect a model, privacy, shortcuts
 - [docs/idea.md](docs/idea.md): the plan (problem, behaviour, providers, schema, benchmark, milestones)
 - [docs/decisions.md](docs/decisions.md): design decisions and their reasons
 
 ## Tests
 
 ```sh
-npm test                                   # unit tests, no dependencies
-npm i -D playwright && npx playwright install chromium
-CHROME_PATH=<Chrome for Testing or Chromium> npm run test:e2e
+npm test                                   # unit tests, no network
+npx playwright install chromium
+CHROME_PATH=<Chrome for Testing or Chromium> npm run test:e2e   # builds first; provider answers are faked
 ```
 
 ## License
