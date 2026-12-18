@@ -98,7 +98,7 @@
     for (const [name, id] of Object.entries(VIEWS)) $(id).hidden = name !== v;
     $("top").hidden = v === "group" || v === "settings";
   }
-  const showQueryView = () => show($("q").value.trim() ? "results" : "home");
+  const showQueryView = () => { show($("q").value.trim() ? "results" : "home"); aiSync(); };
 
   // ============================================================ HOME
   let gGroups = []; // [{groupId, name, color, open, count, profileId}]
@@ -223,12 +223,13 @@
       empty.appendChild(b);
     }
     empty.hidden = !empty.childNodes.length;
+    renderAi(); // the model's chips follow the same loose tabs and groups
   }
 
   // onlyTabId: move just that tab; null: every tab in the suggestion.
   async function accept(list, onlyTabId) {
     const items = list.map((sg) => ({
-      kind: sg.kind, profileId: sg.profileId, groupId: sg.groupId, name: sg.name, color: sg.color,
+      kind: sg.kind, profileId: sg.profileId, groupId: sg.groupId, name: sg.name, color: sg.color, model: !!sg.model,
       tabIds: onlyTabId != null ? [onlyTabId] : sg.tabs.map((t) => t.tabId),
     }));
     const r = await send({ type: "acceptSuggestions", items, windowId });
@@ -247,6 +248,137 @@
   }
 
   $("o-all").addEventListener("click", () => accept(oData.suggestions, null));
+
+  // ============================================================ MODEL SUGGESTIONS (M4)
+  // Every open asks the connected model; the worker shows its last reply again if nothing changed.
+  // The reply streams into a panel above Unsorted, then becomes chips: tab → group, with the reason.
+  let ai = null; // this open's request: { text, attempt, result }
+  let aiPort = null;
+  let aiDismissed = new Set(); // "tabId:group" chips closed with ×, for this browser session
+  const nkey = (s) => String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
+  const modelOn = () => !!llm && llm.provider !== "none" && !!llm[llm.provider].ok;
+
+  function startSort(force) {
+    if (aiPort) aiPort.disconnect();
+    aiPort = null;
+    ai = modelOn() ? { text: "", attempt: 1, result: null } : null;
+    renderAi();
+    if (!ai) return; // no model: the keyword suggestions are all there is
+    const port = (aiPort = chrome.runtime.connect({ name: "llm" }));
+    port.onMessage.addListener((m) => {
+      if (m.type === "text") {
+        if (m.attempt !== ai.attempt) {
+          Object.assign(ai, { attempt: m.attempt, text: "" });
+          aiStatus("The first reply didn't pass the check. Asking again…");
+        }
+        ai.text += m.text;
+        const pre = $("ai-stream");
+        pre.hidden = false;
+        pre.textContent = ai.text;
+        pre.scrollTop = pre.scrollHeight;
+      } else if (m.type === "done") {
+        port.disconnect();
+        aiPort = null;
+        ai.result = m.result;
+        renderAi();
+      }
+    });
+    port.postMessage({ type: "sort", windowId, force: !!force });
+  }
+  // Leaving Settings after connecting or disconnecting a model starts or hides the panel.
+  const aiSync = () => { if (modelOn() !== !!ai) startSort(false); };
+
+  function aiStatus(text, err) {
+    if ($("ai-status").textContent !== text) $("ai-status").textContent = text; // a live region: re-render quietly
+    $("ai-status").classList.toggle("err", !!err);
+  }
+
+  // Chips for tabs that are still loose; a tab grouped or closed since the reply is dropped.
+  function aiChips() {
+    const r = ai && ai.result;
+    if (!r || !r.ok) return [];
+    const loose = new Set(oData.loose.map((t) => t.tabId));
+    const tabs = new Map(r.tabs.map((t) => [t.tabId, t]));
+    const colorOf = new Map([...r.groups, ...r.reply.new_groups].map((g) => [nkey(g.name), g.color]));
+    return r.reply.assignments
+      .filter((a) => loose.has(a.tab) && tabs.has(a.tab) && !aiDismissed.has(a.tab + ":" + nkey(a.group)))
+      .map((a) => {
+        const open = gGroups.find((g) => g.open && nkey(g.name) === nkey(a.group));
+        return { tab: tabs.get(a.tab), group: a.group, reason: a.reason, groupId: open ? open.groupId : null, color: open ? open.color : colorOf.get(nkey(a.group)) || "grey", isNew: !open };
+      });
+  }
+
+  function renderAi() {
+    $("ai-wrap").hidden = !ai;
+    if (!ai) return;
+    const r = ai.result;
+    const model = (r && r.model) || (llm[llm.provider] || {}).model || "The model";
+    const list = $("ai-list");
+    list.textContent = "";
+    $("ai-stream").hidden = !!r || !ai.text;
+    if (!r) {
+      $("ai-all").hidden = true;
+      if (ai.attempt === 1) aiStatus("Asking " + model + "…");
+      return;
+    }
+    const chips = aiChips();
+    for (const c of chips) {
+      const title = c.tab.title || c.tab.url;
+      const li = el("li", "loose");
+      const name = el("div", "name");
+      name.append(el("div", "title", title), el("div", "why", c.reason || host(c.tab.url)));
+      const b = el("button", "gbtn" + (c.isNew ? " new" : ""));
+      b.append(dot(c.color), document.createTextNode(c.isNew ? "New: " + c.group : c.group));
+      b.title = c.isNew ? "Make the new group “" + c.group + "” with this tab" : "Move to " + c.group;
+      b.setAttribute("aria-label", c.isNew ? "Make a new group “" + c.group + "” with " + title : "Move " + title + " to " + c.group);
+      b.addEventListener("click", () => aiAccept([c]));
+      const x = el("button", "iconbtn small");
+      x.appendChild(icon("i-x"));
+      x.title = "Don't suggest this";
+      x.setAttribute("aria-label", "Don't suggest " + c.group + " for " + title);
+      x.addEventListener("click", () => aiDismiss(c));
+      li.append(favicon(c.tab.url), name, b, x);
+      list.appendChild(li);
+    }
+    $("ai-all").hidden = chips.length < 2;
+    if (!r.ok) return aiStatus(model + " couldn't sort (keyword fallback: " + r.error + ")", true);
+    const parts = [r.attempts ? model + " answered in " + (r.ms / 1000).toFixed(1) + " s" + (r.attempts === 2 ? " (retried once)" : "") : "Nothing to sort"];
+    if (r.cached) parts.push("saved reply, nothing changed");
+    if (r.left) parts.push("sorted the " + r.tabs.length + " most recent tabs; " + r.left + " more next time");
+    if (r.attempts) parts.push(chips.length ? plural(chips.length, "suggestion") : "no suggestions");
+    aiStatus(parts.join(" · "));
+  }
+
+  // Keeps keyboard focus in the panel when the chip it was on goes away.
+  function aiRefocus() {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const next = $("ai-list").querySelector("button") || $("ai-again");
+    if (!$("ai-wrap").hidden) next.focus();
+  }
+
+  // One item per group, through the same path as the keyword suggestions, so Undo and Redo cover it.
+  async function aiAccept(chips) {
+    const byGroup = new Map();
+    for (const c of chips) {
+      const k = nkey(c.group);
+      if (!byGroup.has(k)) byGroup.set(k, { kind: c.isNew ? "new" : "add", profileId: null, groupId: c.groupId, name: c.group, color: c.color, model: true, tabs: [] });
+      byGroup.get(k).tabs.push(c.tab);
+    }
+    await accept([...byGroup.values()], null);
+    aiRefocus();
+  }
+
+  function aiDismiss(c) {
+    send({ type: "rejectModelSuggestion", title: c.tab.title, url: c.tab.url, group: c.group });
+    aiDismissed.add(c.tab.tabId + ":" + nkey(c.group));
+    chrome.storage.session.set({ aiDismissed: [...aiDismissed].slice(-500) });
+    status("OK. Not suggesting “" + c.group + "” for that tab.");
+    renderAi();
+    aiRefocus();
+  }
+
+  $("ai-all").addEventListener("click", () => aiAccept(aiChips()));
+  $("ai-again").addEventListener("click", () => startSort(true));
 
   // ============================================================ RESULTS
   // Group part: ranked tabs in this window, ticked above the minimum match.
@@ -693,6 +825,7 @@
     $("s-back").focus();
     const s = await send({ type: "stats" });
     $("s-stats").textContent = s ? "Text saved for " + plural(s.indexed, "page") : "";
+    $("s-choices").textContent = s ? plural(s.choices, "past choice") + " remembered" : "";
     renderProfiles();
     renderModel();
   }
@@ -818,6 +951,11 @@
     $("s-stats").textContent = "Cleared. Pages are read again as you browse.";
   });
 
+  $("s-forget-choices").addEventListener("click", async () => {
+    await send({ type: "forgetChoices" });
+    $("s-choices").textContent = "Forgotten. The next sort starts fresh.";
+  });
+
   // ============================================================ undo, refresh, start
   async function refresh() {
     if ($("q").value.trim()) runPreview();
@@ -877,6 +1015,9 @@
       search();
     } else if (view === "home") show("home"); // the user may already have clicked the gear while we loaded
     $("q").focus();
+    llm = TL.llmSettings((await chrome.storage.local.get("llm")).llm);
+    aiDismissed = new Set((await chrome.storage.session.get("aiDismissed")).aiDismissed || []);
     await loadHome();
+    aiSync();
   })();
 })();

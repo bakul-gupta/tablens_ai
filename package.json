@@ -1,11 +1,11 @@
 {
   "name": "tablens-ai",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Chrome extension: LLM tab grouping (Claude, Gemini or Ollama) with an on-device keyword fallback.",
   "scripts": {
     "build": "esbuild src/llm/sdk-entry.mjs --bundle --format=iife --platform=browser --minify --legal-comments=none --outfile=src/vendor/sdk.js",
-    "test": "node tests/lib.test.js && node tests/suggest.test.js && node tests/connect.test.js && node tests/providers.test.js && node tests/validate.test.js",
+    "test": "node tests/lib.test.js && node tests/suggest.test.js && node tests/connect.test.js && node tests/providers.test.js && node tests/validate.test.js && node tests/prompt.test.js",
     "test:e2e": "npm run build && node tests/e2e/run.js && node tests/e2e/phase2.js && node tests/e2e/model.js && node tests/e2e/stream.js"
   },
   "devDependencies": {

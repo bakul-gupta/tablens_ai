@@ -2,7 +2,7 @@
 // Responsibilities: index page text, score tabs for a keyword, create/undo groups,
 // coordinate Find across tabs and reveal matches. Holds no state that matters
 // in memory: anything that must survive the worker sleeping goes to storage.
-importScripts("lib/stem.js", "lib/tokenize.js", "lib/query.js", "lib/bm25f.js", "lib/match.js", "lib/store.js", "lib/suggest.js", "llm/connect.js", "llm/providers.js", "llm/validate.js");
+importScripts("lib/stem.js", "lib/tokenize.js", "lib/query.js", "lib/bm25f.js", "lib/match.js", "lib/store.js", "lib/suggest.js", "llm/connect.js", "llm/providers.js", "llm/validate.js", "llm/prompt.js");
 try {
   importScripts("vendor/sdk.js"); // built by `npm run build`; without it Claude and Gemini report that it's missing
 } catch (e) {
@@ -74,7 +74,7 @@ async function pool(items, limit, fn) {
 
 // ---------------------------------------------------------------- indexing
 async function extractTab(tab) {
-  if (!scriptable(tab) || !isLoaded(tab)) return null;
+  if (!scriptable(tab) || !isLoaded(tab) || tab.incognito) return null; // incognito page text is never saved (F4)
   let res;
   try {
     [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content/extract.js"] });
@@ -129,6 +129,43 @@ async function drainQueue() {
       .finally(() => { extractRunning--; drainQueue(); });
   }
 }
+
+// Every grouping the extension does goes through here, so a tab the user drags into a group by hand can be
+// told from one we moved (feedback, M5). Marks expire: Chrome sends no event when a tab was already there.
+const ownMoves = new Map(); // tabId → when we last grouped it
+function ownGroup(opts) {
+  for (const id of opts.tabIds) ownMoves.set(id, Date.now());
+  return chrome.tabs.group(opts);
+}
+// tabId → group id as last seen; the previous value tells a tab leaving "loose" from a brand-new tab.
+// shortcut: seeded from the tabs open when the worker first runs, so a drag in the very first moments after
+// install or browser start is missed; fine until feedback needs to be exact from the first second.
+const seen = new Map();
+const seenReady = (async () => {
+  const { groupOf } = await chrome.storage.session.get("groupOf");
+  if (groupOf) Object.entries(groupOf).forEach(([k, v]) => seen.set(+k, v));
+  else for (const t of await chrome.tabs.query({})) seen.set(t.id, t.groupId);
+})();
+const saveSeen = () => chrome.storage.session.set({ groupOf: Object.fromEntries(seen) });
+chrome.tabs.onCreated.addListener(async (tab) => { await seenReady; seen.set(tab.id, tab.groupId); saveSeen(); });
+chrome.tabs.onRemoved.addListener(async (tabId) => { await seenReady; seen.delete(tabId); ownMoves.delete(tabId); saveSeen(); });
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  await seenReady;
+  const before = seen.get(tabId);
+  if (before === tab.groupId) return;
+  seen.set(tabId, tab.groupId);
+  saveSeen();
+  const ours = ownMoves.get(tabId);
+  ownMoves.delete(tabId);
+  if (before === undefined || tab.groupId === -1 || (ours && Date.now() - ours < 10000)) return;
+  if (tab.incognito) return; // never remember anything from incognito windows (F3)
+  const s = await getSettings();
+  const from = before === -1 ? null : await chrome.tabGroups.get(before).catch(() => null);
+  if (before !== -1 && !(from && isInbox(from, s))) return; // it was already in a real group
+  const to = await chrome.tabGroups.get(tab.groupId).catch(() => null);
+  if (!to || !(to.title || "").trim() || isInbox(to, s)) return;
+  await recordFeedback([TL.feedbackEvent({ title: tab.title, url: tab.url, action: "moved", group: to.title })]);
+});
 
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status === "complete") { scheduleExtract(tabId, 400); maybeFile(tab); }
@@ -260,11 +297,11 @@ async function moveIntoGroup(tabs, { groupId, title, color, windowId }) {
   if (!target) target = (await chrome.tabGroups.query({ windowId })).find((g) => (g.title || "").trim().toLowerCase() === name.toLowerCase());
   const ids = tabs.map((t) => t.id);
   if (target) {
-    const gid = await chrome.tabs.group({ groupId: target.id, tabIds: ids });
+    const gid = await ownGroup({ groupId: target.id, tabIds: ids });
     if (!byId && color && color !== target.color) await chrome.tabGroups.update(gid, { color });
     return { groupId: gid, created: false, name: target.title || name };
   }
-  const gid = await chrome.tabs.group({ tabIds: ids, createProperties: { windowId } });
+  const gid = await ownGroup({ tabIds: ids, createProperties: { windowId } });
   await chrome.tabGroups.update(gid, { title: name, color: color || "blue", collapsed: false });
   return { groupId: gid, created: true, name };
 }
@@ -344,7 +381,7 @@ async function restore(prev) {
   }
   for (const [gid, ids] of byGroup) {
     const exists = await chrome.tabGroups.get(gid).catch(() => null);
-    if (exists) await chrome.tabs.group({ groupId: gid, tabIds: ids }).catch(() => {});
+    if (exists) await ownGroup({ groupId: gid, tabIds: ids }).catch(() => {});
     else {
       // the group vanished when its last tab moved out (e.g. Unsorted after "Sort all"): rebuild it
       const p = alive.find((x) => x.groupId === gid);
@@ -440,30 +477,98 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-// ---------------------------------------------------------------- model (M2)
-// Port "llm": the popup sends { type: "run", req } and gets { type: "text", text, attempt } as the
-// reply arrives, then { type: "done", result } from TL.askModel (checked, retried once). { type: "stop" }
-// cancels. If the popup closes, the request still finishes (M4 caches the result for the next open).
-// shortcut: the popup supplies the prompt (req: system, user, tabIds, groups) until M4 builds it here from the tabs.
+// ---------------------------------------------------------------- model sorting (M4)
+// Port "llm": the popup sends { type: "sort", windowId, force } and gets { type: "text", text, attempt } as the
+// reply arrives, then { type: "done", result }. { type: "stop" } cancels. The worker builds the prompt from the
+// window's loose tabs (prompt.js) and checks the reply (TL.askModel). If the popup closes, the request still
+// finishes and a good reply is cached, so the next open shows it without asking again.
+const sorting = new Map(); // windowId → the request running for it, shared by every popup that asks meanwhile
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "llm") return;
   // Only our own pages may spend the user's model credit; content scripts can't.
   if (!port.sender || port.sender.id !== chrome.runtime.id || !(port.sender.url || "").startsWith(chrome.runtime.getURL(""))) return port.disconnect();
   let alive = true;
-  let ctl = null;
-  port.onDisconnect.addListener(() => { alive = false; });
+  let windowId = null;
   const post = (m) => { if (alive) port.postMessage(m); };
-  port.onMessage.addListener(async (msg) => {
-    if (msg.type === "stop") return ctl && ctl.abort(new Error("stopped"));
-    if (msg.type !== "run") return;
-    if (ctl) ctl.abort(new Error("replaced"));
-    const mine = (ctl = new AbortController());
-    const llm = TL.llmSettings((await chrome.storage.local.get("llm")).llm);
-    const result = await TL.askModel(llm, Object.assign({}, msg.req, { signal: mine.signal }), (text, attempt) => post({ type: "text", text, attempt }));
-    if (ctl === mine) ctl = null;
-    post({ type: "done", result });
+  const mine = () => { const j = sorting.get(windowId); return j && j.listeners.has(post) ? j : null; };
+  port.onDisconnect.addListener(() => { alive = false; const j = mine(); if (j) j.listeners.delete(post); }); // the request itself goes on
+  port.onMessage.addListener((msg) => {
+    if (msg.type === "stop") { const j = mine(); return j && j.ctl.abort(new Error("stopped")); }
+    if (msg.type !== "sort") return;
+    const j = mine();
+    if (j) j.listeners.delete(post);
+    windowId = msg.windowId;
+    sortWindow(windowId, !!msg.force, post).catch((e) => post({ type: "done", result: { ok: false, error: String((e && e.message) || e) } }));
   });
 });
+
+async function sortWindow(windowId, force, post) {
+  const llm = TL.llmSettings((await chrome.storage.local.get("llm")).llm);
+  const cfg = llm[llm.provider];
+  if (!cfg || !cfg.ok) return post({ type: "done", result: { ok: false, error: "No model connected." } });
+  const s = await getSettings();
+  const tabs = await chrome.tabs.query({ windowId });
+  const all = await chrome.tabGroups.query({ windowId });
+  const loose = looseOf(tabs, all, s).filter((t) => !t.incognito);
+  const open = all.filter((g) => !isInbox(g, s) && (g.title || "").trim());
+  // Same loose tabs, groups and model as the last good reply: show it again without a request.
+  // A new choice (feedback) changes the prompt, so it counts too.
+  const { feedback = [] } = await chrome.storage.local.get("feedback");
+  const key = JSON.stringify([llm.provider, cfg.model, loose.map((t) => [t.id, t.title, t.url]), open.map((g) => [g.id, g.title, g.color]), feedback.length, feedback.length ? feedback[feedback.length - 1].at : 0]);
+  const cacheKey = "sortCache:" + windowId;
+  if (!force) {
+    const c = (await chrome.storage.session.get(cacheKey))[cacheKey];
+    if (c && c.key === key) return post({ type: "done", result: Object.assign({}, c.result, { cached: true }) });
+  }
+  const old = sorting.get(windowId);
+  if (old && old.key === key && !force) { // a popup reopened while its request runs: join it
+    old.texts.forEach(post);
+    return old.listeners.add(post);
+  }
+  const job = { key, ctl: new AbortController(), listeners: new Set([post]), texts: [] };
+  if (old) { old.ctl.abort(new Error("replaced")); old.listeners.forEach((l) => job.listeners.add(l)); old.listeners.clear(); }
+  sorting.set(windowId, job);
+  const emit = (m) => job.listeners.forEach((l) => l(m));
+
+  let prompt = { sent: [], left: 0, tabIds: [] };
+  let result = { ok: true, reply: { assignments: [], new_groups: [] }, attempts: 0, ms: 0 };
+  try {
+    prompt = TL.buildPrompt(await promptInput(windowId, tabs, loose, open, feedback));
+    if (prompt.tabIds.length) {
+      result = await TL.askModel(llm, Object.assign({}, prompt, { signal: job.ctl.signal }), (text, attempt) => {
+        const m = { type: "text", text, attempt };
+        job.texts.push(m);
+        emit(m);
+      });
+    }
+  } catch (e) {
+    result = { ok: false, error: "Couldn't read the tabs (" + ((e && e.message) || e) + ")." };
+  }
+  if (sorting.get(windowId) === job) sorting.delete(windowId);
+  result.model = result.model || cfg.model;
+  result.left = prompt.left;
+  result.tabs = prompt.sent.map((t) => ({ tabId: t.id, title: t.title, url: t.url }));
+  result.groups = open.map((g) => ({ groupId: g.id, name: g.title.trim(), color: g.color }));
+  if (result.ok) await chrome.storage.session.set({ [cacheKey]: { key, result } }); // failures aren't cached: the next open tries again
+  emit({ type: "done", result });
+}
+
+// What the prompt needs beyond the tabs: each group's rules, typical words and example tabs (from its keyword
+// profile), the indexed meta and headings of each loose tab, and the keyword engine's best guess per tab.
+async function promptInput(windowId, tabs, loose, open, feedback) {
+  const { profiles = [] } = await chrome.storage.local.get("profiles");
+  const kw = await getSuggestions({ windowId }); // also indexes loose tabs not read yet
+  const hints = {};
+  for (const sg of kw.suggestions) for (const t of sg.tabs) if (!hints[t.tabId]) hints[t.tabId] = sg.name;
+  const surface = TL.surfaceMap(tabs.map((t) => t.title)); // profile terms are stems; show the words people wrote
+  const groups = open.map((g) => {
+    const p = profiles.find((x) => nameKey(x.name) === nameKey(g.title));
+    const terms = p ? Object.keys(p.terms).sort((a, b) => p.terms[b] - p.terms[a]).map((k) => surface[k] || k) : [];
+    return { name: g.title.trim(), color: g.color, rules: (p && p.rules) || [], terms, examples: tabs.filter((t) => t.groupId === g.id).map((t) => t.title) };
+  });
+  return { tabs: loose, groups, pages: await TL.store.getMany(loose.map((t) => t.url)), hints, feedback };
+}
 
 function waitForComplete(tabId, ms) {
   return new Promise((resolve) => {
@@ -573,9 +678,9 @@ async function fileIntoInbox(tabId, s) {
 async function intoInbox(tab, s) {
   const inbox = (await chrome.tabGroups.query({ windowId: tab.windowId })).find((g) => isInbox(g, s));
   let gid;
-  if (inbox) gid = await chrome.tabs.group({ groupId: inbox.id, tabIds: [tab.id] });
+  if (inbox) gid = await ownGroup({ groupId: inbox.id, tabIds: [tab.id] });
   else {
-    gid = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
+    gid = await ownGroup({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
     await chrome.tabGroups.update(gid, { title: s.inboxName, color: "grey" });
   }
   await chrome.tabGroups.move(gid, { index: -1 }).catch(() => {}); // keep it at the right end
@@ -600,7 +705,7 @@ async function tryAutoFile(tab, s) {
   const group = (await chrome.tabGroups.query({ windowId: tab.windowId })).find((g) => nameKey(g.title) === nameKey(hit.p.name));
   if (!group) return false;
   const prev = await prevOf([tab]);
-  await chrome.tabs.group({ groupId: group.id, tabIds: [tab.id] });
+  await ownGroup({ groupId: group.id, tabIds: [tab.id] });
   await saveUndo(prev, hit.p.name);
   const { autoFiled = [] } = await chrome.storage.session.get("autoFiled");
   const keep = autoFiled.filter((a) => Date.now() - a.at < AUTO_FILE_KEEP_MS && a.tabId !== tab.id);
@@ -712,6 +817,12 @@ async function saveRule(name, color, groupId, rule) {
 }
 
 // ---------------------------------------------------------------- suggestions
+// Tabs waiting to be sorted: web pages that aren't pinned and are in no group, or in Unsorted.
+function looseOf(tabs, groups, s) {
+  const inboxIds = new Set(groups.filter((g) => isInbox(g, s)).map((g) => g.id));
+  return tabs.filter((t) => !t.pinned && isWebUrl(t.url) && (t.groupId === -1 || inboxIds.has(t.groupId)));
+}
+
 const PALETTE = ["blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", "grey"];
 
 async function getSuggestions({ windowId }) {
@@ -719,7 +830,7 @@ async function getSuggestions({ windowId }) {
   const tabs = await chrome.tabs.query({ windowId });
   const groups = await chrome.tabGroups.query({ windowId });
   const inboxIds = new Set(groups.filter((g) => isInbox(g, s)).map((g) => g.id));
-  const loose = tabs.filter((t) => !t.pinned && isWebUrl(t.url) && (t.groupId === -1 || inboxIds.has(t.groupId)));
+  const loose = looseOf(tabs, groups, s);
   const out = {
     inboxEnabled: s.inboxEnabled, suggestEnabled: s.suggestEnabled, looseCount: loose.length, suggestions: [],
     loose: loose.map((t) => ({ tabId: t.id, title: t.title, url: t.url })),
@@ -756,26 +867,34 @@ async function getSuggestions({ windowId }) {
 
 async function acceptSuggestions({ items, windowId }) {
   const prev = [];
-  const seen = new Set();
+  // A suggestion is for a loose tab: one the user has grouped or closed since is left where it is.
+  const loose = new Set(looseOf(await chrome.tabs.query({ windowId }), await chrome.tabGroups.query({ windowId }), await getSettings()).map((t) => t.id));
   const names = [];
   const acceptedIds = [];
+  const acceptedNames = []; // model suggestions find their profile by group name
+  const events = [];
   let moved = 0;
   for (const it of items) {
-    const tabs = (await liveTabs(it.tabIds, windowId)).filter((t) => !seen.has(t.id));
+    const tabs = (await liveTabs(it.tabIds, windowId)).filter((t) => loose.has(t.id));
     if (!tabs.length) continue;
-    tabs.forEach((t) => seen.add(t.id));
+    tabs.forEach((t) => loose.delete(t.id)); // each tab moves once
     prev.push(...(await prevOf(tabs)));
     const r = await moveIntoGroup(tabs, { groupId: it.kind === "add" ? it.groupId : null, title: it.name, color: it.color, windowId });
     moved += tabs.length;
     names.push(r.name);
     if (it.profileId) acceptedIds.push(it.profileId);
+    if (it.model) {
+      acceptedNames.push(nameKey(r.name));
+      events.push(...tabs.map((t) => TL.feedbackEvent({ title: t.title, url: t.url, action: "accepted", group: r.name })));
+    }
   }
   if (!prev.length) return { ok: false, error: "Those tabs have moved or closed. The list has been refreshed." };
   await profileQueue(async () => {
     const { profiles = [] } = await chrome.storage.local.get("profiles");
-    for (const p of profiles) if (acceptedIds.includes(p.id)) p.accepted++;
+    for (const p of profiles) if (acceptedIds.includes(p.id) || acceptedNames.includes(nameKey(p.name))) p.accepted++;
     await chrome.storage.local.set({ profiles });
   });
+  if (events.length) await recordFeedback(events);
   await saveUndo(prev, names.join(", "));
   return { ok: true, moved, names };
 }
@@ -794,6 +913,36 @@ async function dismissSuggestion({ id, profileId, tabIds }) {
     });
   }
   return { ok: true };
+}
+
+// × on a model suggestion: one rejected event, and the matching profile counts a dismissal like a keyword ×.
+async function rejectModelSuggestion({ title, url, group }) {
+  await recordFeedback([TL.feedbackEvent({ title, url, action: "rejected", group })]);
+  await profileQueue(async () => {
+    const { profiles = [] } = await chrome.storage.local.get("profiles");
+    const p = profiles.find((x) => nameKey(x.name) === nameKey(group));
+    if (p) p.dismissed++;
+    await chrome.storage.local.set({ profiles });
+  });
+  return { ok: true };
+}
+
+// Newest last, 200 kept (prompt.js). Only title, domain, action and group name: never a URL path or page text.
+function recordFeedback(events) {
+  return profileQueue(async () => {
+    const { feedback = [] } = await chrome.storage.local.get("feedback");
+    await chrome.storage.local.set({ feedback: TL.addFeedback(feedback, events) });
+  });
+}
+
+// Also drops every saved model reply: one built from these choices must not be shown again (B6).
+function forgetChoices() {
+  return profileQueue(async () => {
+    await chrome.storage.local.remove("feedback");
+    const all = await chrome.storage.session.get(null);
+    await chrome.storage.session.remove(Object.keys(all).filter((k) => k.startsWith("sortCache:")));
+    return { ok: true };
+  });
 }
 
 async function listProfiles() {
@@ -884,11 +1033,13 @@ const handlers = {
   history: () => historyState(),
   reveal: (m) => reveal(m),
   "find-step-tab": (m, sender) => (sender.tab ? stepTab(sender.tab.id, m.dir) : { ok: false }),
-  stats: async () => ({ indexed: await TL.store.count() }),
+  stats: async () => ({ indexed: await TL.store.count(), choices: ((await chrome.storage.local.get("feedback")).feedback || []).length }),
+  forgetChoices: () => forgetChoices(),
   clearIndex: async () => { await TL.store.clear(); return { ok: true }; },
   suggest: (m) => getSuggestions(m),
   acceptSuggestions: (m) => acceptSuggestions(m),
   dismissSuggestion: (m) => dismissSuggestion(m),
+  rejectModelSuggestion: (m) => rejectModelSuggestion(m),
   profiles: () => listProfiles(),
   groups: (m) => listGroups(m),
   forgetProfile: (m) => forgetProfile(m),

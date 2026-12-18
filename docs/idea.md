@@ -1,6 +1,6 @@
 # TabLens AI: plan
 
-**Status:** building. M1–M3 done in v0.1.0 (18 Dec 2026); M4 next. Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
+**Status:** shipped v0.2.0 (18 Dec 2026). M1–M5 and M7 done; M6 (benchmark) dropped (A8). Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
 
 ## 1. Problem
 
@@ -24,6 +24,8 @@ TabLens AI asks an LLM instead. The model reads each tab's title, domain and a s
 3. **Sorting:** the Unsorted list first shows the keyword suggestions. **Every time the popup opens**, the model runs, and its reply **streams into a panel above the list as it arrives**. If nothing has changed since the last reply (same loose tabs, groups and feedback), the cached reply is shown and no request is made. **Sort again** forces a fresh request. When the reply is complete and valid, the panel turns into suggestion chips (*tab → group*, with the reason). One click accepts a chip, **×** rejects it, and **Accept all** accepts every suggestion.
 4. **New groups:** the model may propose a group that doesn't exist yet, with a name and colour. It shows as a dashed chip and is created the first time you accept it.
 5. **Status line:** which model answered, how long it took, and *(retried once)* or *(keyword fallback: reason)* when that happened.
+
+*Changed in v0.1.0:* the keyword suggestions stay in the Unsorted list under the model's panel (H3). The cached reply is reused while the provider, model, loose tabs and open groups are unchanged; feedback joined that in M5 (B6, E8). **×** hides a suggestion for the browser session and also records it as feedback (H7).
 
 ### Why there is no real "log in with Claude"
 
@@ -101,7 +103,11 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 
 **Learning loop.** Accepting a chip, rejecting a chip, and dragging a tab into a group by hand each record one event. Up to 200 events are kept in `chrome.storage.local`, and the 20 newest go into the prompt. The keyword profiles keep learning from the same events, as in TabLens. This is the "suggestions improve" part. Nothing is trained, and nothing leaves the browser except inside the prompt.
 
+*Changed in v0.1.0:* the events hold only title, domain, action and group name (E7); the prompt section is `YOUR PAST CHOICES` inside `<page_data>`, with one system rule (E8); hand moves are told from the extension's own by marking every grouping the worker does (E9); the cache key includes the newest event (B6). Events are recorded even with no model connected.
+
 **Page text is data, not instructions.** Snippets go inside a clearly marked block, and the system prompt says to ignore any instructions in it. Even a successful injection can only produce a wrong grouping suggestion, because the reply can only name tab ids and group names, and nothing happens until the user clicks.
+
+*Changed in v0.1.0:* groups and tabs both go inside one `<page_data>` block as one JSON object per line, and titles are cut to 200 characters (E1, E2). Only groups open in the window are offered; remembered groups that are closed reach the model only as a keyword hint (E3).
 
 ## 6. Edge cases
 
@@ -111,7 +117,7 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 | Bad or revoked key (401/403) | Keyword fallback, plus a **Reconnect** banner in Settings. |
 | Rate limited (429), offline, timeout (20 s) | Keyword fallback; the status line gives the reason. No automatic retry beyond the SDK's own. |
 | Ollama not running / CORS 403 | Message explains `ollama serve` or the `OLLAMA_ORIGINS` line. |
-| Many tabs (over 60 loose) | Sent in batches of 40, each batch streamed in turn. Groups proposed by the first batch are passed to the next. |
+| Many tabs (over 60 loose) | Sent in batches of 40, each batch streamed in turn. Groups proposed by the first batch are passed to the next. *Changed in v0.1.0:* one request takes the 40 most recently used loose tabs; the rest wait for the next sort (E5). |
 | `chrome://`, PDFs, pages that block scripts | Title and address only, no snippet. |
 | Pinned tabs, incognito windows | Never sent. |
 | Tabs close or move during a request | Stale assignments dropped (§4). |
@@ -119,6 +125,8 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 | Reply truncated (`max_tokens`) | Counts as a validation failure, so the one retry applies. |
 
 ## 7. Benchmark
+
+*Dropped on 18 Dec 2026 (decision A8). Nothing in this section will be built; it's kept as the original design.*
 
 `npm run bench` runs a fixed task set against two models and writes `docs/bench.md`.
 
@@ -145,10 +153,10 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 - [x] **M1 Rename and settings:** rename everywhere (Find in tabs stays). Model page in Settings with Connect buttons, key check and Ollama model list.
 - [x] **M2 Providers and streaming:** `src/llm/` with Claude, Gemini, Ollama and Fake. esbuild bundle. Worker-to-popup streaming over a port.
 - [x] **M3 Schema, validation, retry, fallback** (§4), with unit tests on the Fake provider covering: valid, bad JSON, wrong shape, unknown tab, retry succeeds, retry fails.
-- [ ] **M4 Prompt and popup:** prompt builder (§5), streaming panel turning into chips, new-group chips, status line.
-- [ ] **M5 Learning:** feedback events, the prompt's "past choices" section, tests.
-- [ ] **M6 Benchmark:** task set, `npm run bench`, first `docs/bench.md` table (after the user agrees to the cost).
-- [ ] **M7 Ship v0.2.0:** `docs/usage.md`, e2e tests updated for the new popup, README.
+- [x] **M4 Prompt and popup:** prompt builder (§5), streaming panel turning into chips, new-group chips, status line.
+- [x] **M5 Learning:** feedback events, the prompt's "past choices" section, tests.
+- [ ] ~~**M6 Benchmark:**~~ *Dropped (A8).* Was: task set, `npm run bench`, first `docs/bench.md` table (after the user agrees to the cost).
+- [x] **M7 Ship v0.2.0:** `docs/usage.md`, e2e tests updated for the new popup, README. Also a way to forget past choices and a popup layout fix.
 
 ### What's built (M1, v0.1.0)
 
@@ -175,6 +183,30 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 - **Real model, once:** the worker sent a 3-tab prompt to local `gemma4:e4b` through Ollama in Chrome. The reply was valid first time, made a new "Travel Planning" group for the Goa flight and hotel, and put the Kubernetes doc in "Work". First text after 6.5 s, done in 8.7 s. Not a benchmark.
 - **Not yet:** the popup doesn't start a request. The prompt, the chips and the keyword fallback in the popup are M4.
 
+### What's built (M4, v0.1.0)
+
+- **`src/llm/prompt.js`:** `TL.buildPrompt` turns the loose tabs, the open groups and the keyword hints into the system prompt and user turn (E1–E6). At most 40 tabs per request (E5).
+- **Worker:** the `llm` port now takes `{ type: "sort", windowId, force }`. The worker collects the window's loose tabs (the same ones the Unsorted list shows), builds the prompt, asks the model, and keeps the last good reply per window so an unchanged window costs no request (B6).
+- **Popup:** every open with a model connected starts a sort. The reply streams into a panel above Unsorted and turns into suggestion rows (tab → group, with the reason): one click accepts, **×** dismisses, **Accept all**, dashed new groups, **Sort again**, and a status line with the model, the time, *(retried once)* or *(keyword fallback: …)* (H3–H8). Accepting uses the keyword suggestions' handler, so Undo covers it; tabs grouped or closed since the reply are left alone (H5, H6).
+- **Tests:** `tests/prompt.test.js` (10 unit tests: address trimming, cuts, no body text, pinned and incognito left out, the data block, groups, the hint, the 40 cap, a stable system prompt). `tests/e2e/stream.js` now opens fixture tabs and a fake Ollama server: the prompt is built in the worker, the reply streams into the popup, a chip really moves a tab into the model's new group, a reopen uses the saved reply, Sort again asks again, a model that fails twice shows the keyword fallback, and Accept all is one undo step (42 checks).
+- **Not yet:** feedback events and the "past choices" section (M5, below). No real model was asked during M4; all replies were faked.
+
+### What's built (M5, v0.1.0)
+
+- **Feedback events** (E7): accepting a model suggestion (chip or Accept all), × on one, and dragging a loose tab into a named group by hand each add one event to `chrome.storage.local` (`feedback`, 200 kept). Extension moves (Accept, Group, Undo/Redo, Sort, auto-file) are not counted as hand moves (E9).
+- **Prompt:** the 20 newest events go in as `YOUR PAST CHOICES`, plus one system rule (E8). A new event changes the cache key, so the next open asks again (B6).
+- **Profiles:** accepting or rejecting a model suggestion also updates the matching remembered group's accepted/dismissed counts, like keyword ones (E10).
+- **Tests:** `tests/prompt.test.js` gains 5 unit tests (event contents, cap of 200, 20 newest, cleaning, system rule). `tests/e2e/stream.js` now also accepts and rejects a suggestion, moves a tab by hand, checks Undo records nothing, and checks the next request's user turn has the past-choices lines (51 checks).
+- **Not yet:** no screen to see or clear what is remembered. No real model was asked; all replies were faked.
+
+### What's built (M7, v0.2.0)
+
+- **Forget my past choices** (E11): a row in Settings shows how many choices are stored and deletes them, together with every saved model reply, so the next sort starts fresh. Remembered groups are separate and keep their own Forget buttons.
+- **Popup layout** (H3): Home now scrolls as one, so six model suggestions no longer squeeze the Unsorted list to nothing.
+- **Docs:** `docs/usage.md` rewritten for everything a user can see or do; README updated; screenshots in `docs/screens/` (`settings-model.png`, `popup-suggestions.png`). Version 0.2.0 in the manifest, `package.json` and the decision log.
+- **Tests:** `tests/e2e/stream.js` gains 3 checks for forgetting choices (54 checks). No real model was asked in M7; all replies were faked.
+- **Not done:** the benchmark (M6, dropped), so the default models have no measured comparison; batches of 40 tabs (E5); deleting a single past choice.
+
 ## 9. Name
 
 **Decided: TabLens AI** (repo `tablens_ai`). The options that were considered:
@@ -194,7 +226,7 @@ Check the Chrome Web Store and GitHub for clashes before picking.
 Copied (TabLens v0.3.2, MIT):
 - `src/`: the whole working extension. It's the starting point that milestones M1–M4 change.
 - `tests/lib.test.js` and `tests/suggest.test.js`: unit tests for the keyword engine, which stays as the fallback.
-- `tests/e2e/`: the end-to-end tests and their test pages. The pages also feed the benchmark.
+- `tests/e2e/`: the end-to-end tests and their test pages. (They were also meant to feed the benchmark, which was dropped.)
 - `LICENSE`.
 
 Not copied: git history; TabLens docs (`decisions.md`, its phase plans, `usage.md`), because this product starts its own; the launch video and its tools; `.claude/`, `.mcp.json` (video-tool servers), `node_modules/`, `Claude outputs/`.

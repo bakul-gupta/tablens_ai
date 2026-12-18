@@ -7,7 +7,7 @@ A separate product from TabLens. It started from TabLens v0.3.2 but has its own 
 Any choice made while building (a behaviour, a threshold, a prompt, a schema field, a model default, something left out, a change from the plan) gets an entry in the same change that makes it.
 
 - Format: a bold numbered heading, then *why*, then the trade-off or when to revisit it.
-- Sections by area: A scope, B architecture, C providers, D schema and validation, E prompt and learning, F privacy, G benchmark, H UI. Continue a section's numbering (after C4 comes C5).
+- Sections by area: A scope, B architecture, C providers, D schema and validation, E prompt and learning, F privacy, H UI (G, the benchmark, was dropped). Continue a section's numbering (after C4 comes C5).
 - If a decision replaces an earlier one, edit the old entry to say so and point to the new one. Never leave two entries that contradict each other.
 - Keep the version in the title (`# TabLens AI: decision log (vX.Y.Z)`) up to date.
 
@@ -19,9 +19,8 @@ Any choice made while building (a behaviour, a threshold, a prompt, a schema fie
 
 ## Rules specific to this product
 
-- **Prompts and schemas are code.** They live in `src/llm/`, get unit tests, and any change to them is a decision entry. Re-run the benchmark if a change could affect results.
-- **Benchmark numbers come only from `npm run bench`.** Never type them in by hand. The run date, models and task-set version go with the table in `docs/bench.md`.
-- **The benchmark spends real money.** Ask the user before running it against a paid provider.
+- **Prompts and schemas are code.** They live in `src/llm/`, get unit tests, and any change to them is a decision entry.
+- **Never call a paid provider (Claude, Gemini) with a real key without asking the user.** Tests fake their answers.
 - **Privacy:** only the provider the user picked ever receives tab data, and only title, domain and a short snippet. Never log API keys or page text. Keys stay in `chrome.storage.local`.
 - **No network calls in unit tests.** Use the fake provider.
 

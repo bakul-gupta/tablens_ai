@@ -38,6 +38,13 @@
       <div class="sec">Filed automatically</div>
       <ul id="a-list" class="list"></ul>
     </div>
+    <div id="ai-wrap" hidden>
+      <div class="sec"><span>Model suggestions</span><span class="secbtns"><button id="ai-all" class="textbtn" hidden>Accept all</button><button id="ai-again" class="textbtn">Sort again</button></span></div>
+      <!-- the raw reply as it arrives: something to watch, not something to read aloud -->
+      <pre id="ai-stream" class="aistream" aria-hidden="true" hidden></pre>
+      <ul id="ai-list" class="list" aria-label="Model suggestions"></ul>
+      <p id="ai-status" class="hint aistatus" role="status"></p>
+    </div>
     <div class="sec"><span id="o-title">Unsorted</span><button id="o-all" class="textbtn" hidden>Sort all</button></div>
     <ul id="o-list" class="list"></ul>
     <div id="o-empty" class="empty"></div>
@@ -140,6 +147,10 @@
     <div class="indexrow">
       <span id="s-stats"></span>
       <button id="s-clear" class="btn">Clear saved page text</button>
+    </div>
+    <div class="indexrow">
+      <span id="s-choices"></span>
+      <button id="s-forget-choices" class="btn">Forget my past choices</button>
     </div>
     <p class="hint">Page text is kept only in this browser. With no model connected, nothing leaves it. A connected model gets tab titles, addresses and short snippets, never the full page.</p>
   </section>

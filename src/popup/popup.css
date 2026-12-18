@@ -139,6 +139,10 @@ select {
   max-height: 352px;
 }
 .list:empty { display: none; }
+/* Home scrolls as one; lists keep their height, or the model panel squeezes Unsorted to nothing (H3) */
+#view-home { overflow-y: auto; }
+#view-home .list { flex: none; }
+#ai-list { max-height: none; }
 
 .row {
   display: grid;
@@ -310,6 +314,14 @@ i.d { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: 
 }
 .gbtn:hover { border-color: var(--focus); }
 select.gbtn { color: var(--ink-2); }
+.gbtn.new { border-style: dashed; } /* a group the model proposed; created on first accept */
+.secbtns { display: flex; gap: 12px; }
+.aistream {
+  margin: 0 0 6px; padding: 6px 8px; max-height: 84px; overflow: auto; border-radius: 6px;
+  background: var(--toolbar); color: var(--ink-2); font: 11px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all;
+}
+.aistatus { margin: 4px 2px 0; }
+.aistatus.err { color: #d93025; }
 .label {
   display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px;
   font-weight: 500; white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis;

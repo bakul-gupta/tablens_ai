@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "TabLens AI: group tabs with AI and find text across them",
   "short_name": "TabLens AI",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Group tabs by topic with Claude, Gemini or a local Ollama model, and search the text of every open tab.",
   "minimum_chrome_version": "116",
   "permissions": [

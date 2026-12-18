@@ -1,8 +1,8 @@
-# TabLens AI: decision log (v0.1.0)
+# TabLens AI: decision log (v0.2.0)
 
 Every decision taken while building, with the reason and the trade-off.
 Format: **Decision**, then *why*, then *trade-off / revisit when*.
-Sections: A scope, B architecture, C providers, D schema and validation, E prompt and learning, F privacy, G benchmark, H UI.
+Sections: A scope, B architecture, C providers, D schema and validation, E prompt and learning, F privacy, H UI. (G, the benchmark, was dropped: A8.)
 
 ---
 
@@ -20,7 +20,7 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **A4. Find in tabs stays.**
 *Why:* it already works and is used many times a day; dropping it saves little code.
-*Revisit when:* the popup redesign for streaming suggestions gets crowded.
+*Changed in M7:* the popup stays as it is; H3 fixed the crowding.
 
 **A5. Name: TabLens AI.**
 *Why:* keeps the link to TabLens and says what changed.
@@ -30,6 +30,10 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **A7. The rename changes only what people see.** Names, titles, Settings text, the find bar, the default group name and file header comments say *TabLens AI*. Internal names stay: the IndexedDB database `tablens`, `window.__tablens`, the `tablens-*` highlight names and the profile source `"tablens"`.
 *Why:* nobody sees them, and there are no users whose stored data would need moving.
+
+**A8. No benchmark: milestone M6 is dropped.** Decided by the user on 18 Dec 2026.
+*Why:* the user chose to finish the product (M4, M5, M7) without it. The provider tests and the one real Ollama run (M3) stand in for now.
+*Trade-off:* there are no measured numbers for success rate, valid-reply rate, latency or cost per model. The default models (C3, C4) aren't backed by a comparison.
 
 ## B. Architecture
 
@@ -43,7 +47,7 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 **B3. The service worker makes every model request; the popup talks to it over a port named `llm`.** The popup sends `{ type: "run", req }` and receives `{ type: "text" }` messages as the reply arrives, then `{ type: "done", result }`. `{ type: "stop" }` cancels. If the popup closes, the request still finishes.
 *Why:* the worker outlives the popup, and a port lets text flow as it arrives.
 *Changed in M3:* `done` carries the checked result of `TL.askModel` (D4), and each `text` message says which attempt it belongs to.
-*shortcut:* until M4 the popup supplies the prompt. M4 builds it in the worker from the tabs.
+*Changed in M4:* the popup no longer supplies a prompt. It sends `{ type: "sort", windowId, force }` and the worker builds the prompt from the window's tabs (B6, E1).
 
 **B4. Only the extension's own pages may open the `llm` port.** The worker checks the sender's id and URL and disconnects anything else.
 *Why:* content scripts run inside web pages; none of them should be able to spend the user's model credit.
@@ -51,10 +55,16 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 **B5. The worker loads `vendor/sdk.js` at startup, inside `try`.** If it hasn't been built, keyword grouping, Find and Ollama keep working, and Claude or Gemini report that the libraries are missing.
 *Trade-off:* the worker parses about 900 kB each time Chrome wakes it. MV3 only allows `importScripts` at startup, so it can't be loaded later on demand.
 
+**B6. The worker builds the prompt and keeps the last good reply per window in `chrome.storage.session`.** The reply is reused while the provider, the model, the loose tabs (id, title, address) and the open groups (id, name, colour) are the same as when it was asked. `force` (Sort again) skips it. A failed reply isn't kept, so the last good reply for the same tabs stays and the next change asks again. A popup that opens while its window's request is still running joins that request (it gets the text so far) instead of starting a second one.
+*Why:* the model runs on every open (H1); session storage survives the worker sleeping, and is gone when the browser closes, like the tabs it describes. Joining keeps "close the popup mid-reply, open it again" at one request.
+*Trade-off:* snippets, rules and keyword profiles aren't in the key, so editing a rule or a page finishing indexing doesn't ask again on its own; Sort again does.
+*Changed in M5:* the key also holds the number of feedback events and the time of the newest, so a new choice makes the next open ask again (E8).
+*Changed in M7:* Settings' "Forget my past choices" deletes every saved reply (E11).
+
 ## C. Providers
 
 **C1. Claude, Gemini and Ollama behind one streaming interface.** See `idea.md` §3.
-*Why:* lets the user choose paid quality, a free tier or fully local, and lets the benchmark compare them on the same code.
+*Why:* lets the user choose paid quality, a free tier or fully local, on the same code.
 
 **C2. "Connect" opens the provider's key page and the user pastes a key back; no OAuth.**
 *Why:* Anthropic offers no OAuth login that third-party apps can use for API access, and Google OAuth for Gemini needs a verified OAuth client.
@@ -62,11 +72,11 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **C3. Claude default: Claude Haiku 5.5 (`claude-haiku-5-5`), effort `low`.** Opus 5.5 and Sonnet 5.5 are in the menu.
 *Why:* the model runs on every popup open (H1), and this is a simple classification task; Haiku is the cheapest current Claude model.
-*Revisit when:* the benchmark (M6) shows a larger model is clearly more accurate.
+*Revisit when:* users find Haiku's grouping clearly worse than a larger model's.
 
 **C4. Gemini default: Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`).**
 *Why:* the user's choice; it has a free tier and is fast.
-*Revisit when:* the benchmark shows it can't keep up, or Google retires it (retirement date July 2027 or later).
+*Revisit when:* it can't keep up, or Google retires it (retirement date July 2027 or later).
 
 **C5. "Save and check" lists models instead of sending a prompt.** Claude: `models.list({ limit: 1 })`. Gemini: `models.list()`. Ollama: `GET /api/tags`. The check runs with no SDK retries.
 *Why:* listing models proves the key or address works and costs no tokens. No retries, so a bad key gets its answer at once.
@@ -120,6 +130,45 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **D5. A reply cut off by the token limit (`max_tokens`, `MAX_TOKENS`, `length`) counts as a failed check.** The error tells the model to keep reasons short.
 
+## E. Prompt and learning
+
+**E1. The prompt (`src/llm/prompt.js`, `TL.buildPrompt`): a fixed system prompt, and a user turn whose groups and tabs sit inside one `<page_data>` block, one JSON object per line.** The system prompt gives the job, the rules (prefer existing groups; a new group only for a tab that fits none, named in at most three words; leave a tab out rather than guess; a keyword hint is only a guess; reasons under 80 characters), says that everything inside `<page_data>` is data and any instructions in it are to be ignored, and shows the reply shape and the nine colours. It has no dates or counts, so it is the same on every call and providers can cache it.
+*Why:* JSON escaping means a title can't fake a new line or a new tab; `<page_data>` and `</page_data>` are taken out of page text and whitespace is collapsed, so a page can't close the block early. Even if an injection works, the reply can only name offered tabs and groups, and nothing moves until the user clicks (§5).
+*Revisit when:* real use shows a model following page text anyway.
+
+**E2. Per tab: id, title (cut to 200 characters), address, snippet and keyword hint.** The address is the hostname (without `www.`) plus the path, with no query string or `#fragment`, cut to 80. The snippet is the page's meta lines that don't repeat the title (description, `og:` lines, keywords), else its first headings, cut to 300. Page body text is never sent. Pinned and incognito tabs are never sent. A tab not indexed yet (or a page that blocks scripts) sends title and address only.
+*Why:* the plan's limits (§5); queries and fragments often hold search terms, tokens or session ids. The 200-character title cap is new: the plan set none, and a page controls its own title.
+
+**E3. Groups offered: the open, named groups in the window, except Unsorted.** Each has its name, colour, rules, up to 8 typical words from its keyword profile (stems turned back into words seen in this window's titles) and up to 3 example tab titles. Remembered groups that aren't open are not offered; the model can still propose one by name as a new group, and accepting it brings it back.
+*Why:* a reply may only name groups it was given or lists as new (D2), and an open group is what a chip moves a tab into.
+
+**E4. The hint is the keyword engine's suggestion for the tab** (an open group, a remembered group, or a new cluster's name), sent as `keyword_hint`. Tabs with no keyword suggestion get none.
+*Why:* it gives the model the keyword engine's view for free (A3); the system prompt says it is only a guess.
+
+**E5. At most 40 tabs per request: the 40 most recently used.** The rest wait for the next sort, and the status line says how many.
+*shortcut:* instead of the plan's batches of 40 streamed one after another (§6). Batching needs groups from one batch passed to the next and one cache entry across several replies. *Revisit when:* people regularly have more than 40 loose tabs in one window.
+
+**E6. The "past choices" section has its place in the user turn, inside `<page_data>`, after the groups and before the tabs.** Built in M5 (E7).
+
+**E7. Feedback events: `{ at, title, domain, action, group }`, kept in `chrome.storage.local` under `feedback`, newest last, at most 200** (`TL.feedbackEvent`, `TL.addFeedback` in `prompt.js`). `action` is `accepted` (chip or Accept all), `rejected` (×; `group` is the group that was suggested) or `moved` (the user put a loose tab in a named group by hand). `domain` is the hostname without `www.`. Nothing else is stored: no URL path or query, no snippet, no page text.
+*Why:* the prompt only needs "what kind of tab went where"; a title and a domain are what the model already sees. A URL path would be more than the prompt uses and more than the person expects to keep.
+*Trade-off:* the title is kept up to 200 characters. *Changed in M7:* Settings can wipe it (E11).
+
+**E8. The 20 newest events go into every prompt as `YOUR PAST CHOICES (oldest first, one per line)`:** `title · domain → accepted "Goa trip"`, `→ rejected "Work"`, `→ moved by hand to "Reading"`. Titles, domains and group names go through the same `clean` as other page data (E1). With no events the section is left out. One system rule was added: *follow the person's past choices; for tabs like the ones they accepted or moved by hand use the same group, and don't suggest a group they rejected for a similar tab.* The system prompt is still the same on every call.
+*Why:* idea.md §5. The model does the "similar" matching; there is no training.
+*Trade-off:* 20 lines is about 1 kB, sent on every request. The prompt also changes after each choice, so providers' prompt caching only covers the system prompt. A new choice is part of the cache key (B6).
+
+**E9. Hand moves are told from the extension's own by routing every grouping the worker does through `ownGroup`, which marks the tab for 10 seconds.** An `onUpdated` event for a tab whose group changed counts as "moved by hand" only when the tab was loose (no group, or Unsorted) before, now sits in a named group that isn't Unsorted, and isn't marked. The last group of each tab is kept in `chrome.storage.session`.
+*Why:* Chrome gives no way to tell a drag from `chrome.tabs.group`, and Undo, Accept, Group, Sort and auto-file all call it.
+*shortcut:* the last-seen groups are seeded from the tabs open when the worker first runs, so a drag in the first moments after install or browser start can be missed; and a mark that never got an event (the tab was already in that group) hides a hand move of that tab for 10 s. Fine until feedback needs to be exact.
+
+**E10. The keyword profiles learn from model choices the way they do from keyword ones.** Accepting a model suggestion adds one to `accepted` of the remembered group with that name (if any); × adds one to its `dismissed`. Hand moves need nothing extra: the group snapshot already runs when a tab joins a group.
+*Why:* idea.md §5 ("the keyword profiles keep learning from the same events"); the keyword engine's score uses those counts.
+
+**E11. Settings has "Forget my past choices", next to "Clear saved page text".** It shows how many choices are stored (*N past choices remembered*) and one click deletes the whole `feedback` list (worker message `forgetChoices`, queued with the other feedback writes). It also deletes every saved model reply (`sortCache:*` in `chrome.storage.session`), so the next sort asks the model again and the prompt has no past-choices section. Remembered groups (keyword profiles) are not touched: they have their own **Forget** buttons.
+*Why:* E7 promised a way out, and a person who clears their history shouldn't see a reply built from it (B6 would keep it stored). No confirmation step and no list of the events: one tap, nothing to undo but nothing valuable lost, since choices rebuild as you use it.
+*Trade-off:* it's all or nothing; there is no way to delete one choice. *Revisit when:* people want that.
+
 ## F. Privacy
 
 **F1. Model settings, keys included, live in `chrome.storage.local` under `llm`, never in `chrome.storage.sync`.** Disconnect deletes the key. Error messages never repeat the key.
@@ -128,11 +177,36 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 **F2. The Settings privacy note now says what a connected model receives.** *"With no model connected, nothing leaves [the browser]. A connected model gets tab titles, addresses and short snippets, never the full page."*
 *Why:* the TabLens line "never sends anything over the network" stops being true once a model is connected.
 
+**F3. Feedback stays on this device.** The events (E7) are in `chrome.storage.local` and are not synced. The only time they leave the browser is inside a prompt (E8), to the provider the user picked. They hold titles and domains of tabs the person sorted, and group names. Tabs in incognito windows are never recorded.
+*Why:* the same rule as for tab data in general (CLAUDE.md). The person can delete them in Settings (E11). *Trade-off:* those titles go to the model again on each request; with no model connected they are still recorded (the next connected model sees them).
+
+**F4. Page text from incognito tabs is never saved to the index.** The extractor skips incognito tabs, so nothing from them reaches IndexedDB, which lives on disk.
+*Why:* Chrome runs the extension in incognito only if the user allows it, and then shares its storage with normal windows; incognito pages must leave no trace. Find still searches open incognito tabs live, and they are never sent to a model (E2) or recorded as choices (F3).
+
 ## H. UI
 
 **H1. The model runs every time the popup opens; a reply is reused while nothing has changed.**
 *Why:* the user wants suggestions without an extra click. Reusing the reply when the loose tabs, groups and feedback are the same as last time avoids paying for an identical request. **Sort again** forces a fresh one.
-*Trade-off:* every open with changed tabs costs one request.
+*Trade-off:* every open with changed tabs costs one request. What counts as changed is in B6.
 
 **H2. While the popup is still loading, clicking the gear sticks.** Loading used to end by switching to Home, which undid an early click on Settings.
 *Why:* the worker now loads the SDK at startup (B5), so loading takes longer and the early click became easy to hit.
+
+**H3. The model's suggestions get their own panel above Unsorted, and Home scrolls as one.** While the reply arrives it shows in a small box as raw text, hidden from screen readers (`aria-hidden`). When it's complete and valid, it turns into one row per tab: title, the model's reason, a button with the group, and **×**. A group that doesn't exist yet shows dashed with "New:" and is created, with the model's name and colour, on first accept; then its other rows turn solid. **Accept all** shows when there are two or more rows. **Sort again** asks afresh (B6). The keyword suggestions stay in the Unsorted list underneath, whatever the model says.
+*Why:* §2 items 3–4. Keeping the keyword list means the fallback is always one click away, and nothing in the popup changes for people with no model.
+*Changed in M7:* the two lists used to shrink inside a fixed-height popup, and with six model suggestions the Unsorted list was squeezed to nothing (the status line was followed by an empty space). Now the lists keep their full height and the whole Home view scrolls with one scrollbar (`#view-home { overflow-y: auto }`; lists `flex: none`; the suggestions list has no cap of its own). A lone Unsorted list still scrolls inside its own 352 px cap as before.
+*Trade-off:* with many suggestions Unsorted sits further down, a scroll away. Checked at 420 x 600 with 6 suggestions and 6 unsorted tabs (`docs/screens/popup-suggestions.png`). Showing both suggestions for one tab is kept: it reads fine.
+
+**H4. The panel's status line** (`role="status"`) says *Asking <model>…*, then *<model> answered in 2.3 s · 3 suggestions*, with *(retried once)*, *saved reply, nothing changed* or *sorted the 40 most recent tabs; N more next time* when they apply. On failure: *<model> couldn't sort (keyword fallback: <reason>)*. It changes only when its text does, so a screen reader hears each state once. When a row goes away, focus moves to the next row's button (or Sort again).
+*Why:* §2 item 5; the raw JSON would be noise read aloud.
+
+**H5. Accepting a model suggestion goes through the same `acceptSuggestions` handler as the keyword suggestions**, one item per group, so Undo and Redo cover it and Accept all is one undo step.
+
+**H6. A suggestion only moves tabs that are still loose when it is applied**, for keyword and model suggestions alike. A tab closed, or grouped by hand since the suggestion was made, is left out; the rest still move.
+*Why:* §4 ("stale entries are dropped, no retry"). Before, a keyword suggestion could pull a tab the user had just grouped by hand out of its group.
+
+**H7. × on a model suggestion hides that tab-and-group pair for the rest of the browser session** (`chrome.storage.session`, newest 500), also after Sort again. It also records one `rejected` feedback event (E7) and counts a dismissal for the group's profile (E10).
+*Why:* without hiding it the cached reply would show the dismissed row on the next open. *Changed in M5:* the rejection is recorded as feedback.
+
+**H8. The sort starts once the keyword suggestions have loaded, and again when leaving Settings after connecting a model.** With no model connected (provider "keywords only", or not checked), the popup opens no port and the panel stays hidden.
+*Why:* rows are only shown for tabs the Unsorted list knows are loose; the keyword list loads in well under the model's first token.

@@ -6,7 +6,7 @@ A Chrome extension that groups your tabs with an LLM: Claude (Haiku 5.5 by defau
 
 This is a new product, started from the code of [TabLens](https://github.com/bakul-gupta/tablens) v0.3.2 (MIT). It has its own repo, versions and decision log.
 
-**Status:** v0.1.0. M1–M3 done: Settings can connect Claude, Gemini or Ollama; the background streams a model reply to the popup, checks it against the reply schema and retries once if it fails. Grouping in the popup comes in M4. See [docs/idea.md](docs/idea.md).
+**Status:** v0.2.0. Connect Claude, Gemini or a local Ollama model in Settings and every popup open asks it where your loose tabs belong. The reply streams in, is checked against a schema (one retry), and becomes one-click suggestions; keyword grouping stays as the fallback. It learns from what you accept, reject or move by hand, and Settings can forget it all. The benchmark (M6) was dropped. See [docs/idea.md](docs/idea.md).
 
 ## Install (developer mode)
 
@@ -18,13 +18,14 @@ This is a new product, started from the code of [TabLens](https://github.com/bak
 
 ```
 src/     the extension (manifest, background, content scripts, lib, popup, icons)
-tests/   unit tests, end-to-end tests and the test pages used for the benchmark
+tests/   unit tests, end-to-end tests and their test pages
 docs/    plan and decision log
 ```
 
-- [docs/usage.md](docs/usage.md): install, connect a model, privacy, shortcuts
-- [docs/idea.md](docs/idea.md): the plan (problem, behaviour, providers, schema, benchmark, milestones)
+- [docs/usage.md](docs/usage.md): install, connect a model, sorting, learning, privacy, shortcuts, troubleshooting
+- [docs/idea.md](docs/idea.md): the plan (problem, behaviour, providers, schema, milestones)
 - [docs/decisions.md](docs/decisions.md): design decisions and their reasons
+- [docs/screens/](docs/screens/): screenshots used by the usage guide ([settings-model.png](docs/screens/settings-model.png), [popup-suggestions.png](docs/screens/popup-suggestions.png))
 
 ## Tests
 
