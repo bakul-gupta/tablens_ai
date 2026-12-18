@@ -25,6 +25,7 @@ docs/    plan and decision log
 - [docs/usage.md](docs/usage.md): install, connect a model, sorting, learning, privacy, shortcuts, troubleshooting
 - [docs/idea.md](docs/idea.md): the plan (problem, behaviour, providers, schema, milestones)
 - [docs/decisions.md](docs/decisions.md): design decisions and their reasons
+- [docs/launch-video.md](docs/launch-video.md): brief for the 60–90 s launch video (JSON parsing walk-through)
 - [docs/screens/](docs/screens/): screenshots used by the usage guide ([settings-model.png](docs/screens/settings-model.png), [popup-suggestions.png](docs/screens/popup-suggestions.png))
 
 ## Tests
