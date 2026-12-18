@@ -40,6 +40,16 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 **B2. The popup loads `sdk.js` only when a check needs it.**
 *Why:* 900 kB parsed on every popup open would slow the popup for nothing; Settings is the only place in M1 that uses it.
 
+**B3. The service worker makes every model request; the popup talks to it over a port named `llm`.** The popup sends `{ type: "run", req }` and receives `{ type: "text" }` messages as the reply arrives, then `{ type: "done", result }`. `{ type: "stop" }` cancels. If the popup closes, the request still finishes.
+*Why:* the worker outlives the popup, and a port lets text flow as it arrives.
+*shortcut:* until M4 the popup supplies the prompt. M4 builds it in the worker from the tabs.
+
+**B4. Only the extension's own pages may open the `llm` port.** The worker checks the sender's id and URL and disconnects anything else.
+*Why:* content scripts run inside web pages; none of them should be able to spend the user's model credit.
+
+**B5. The worker loads `vendor/sdk.js` at startup, inside `try`.** If it hasn't been built, keyword grouping, Find and Ollama keep working, and Claude or Gemini report that the libraries are missing.
+*Trade-off:* the worker parses about 900 kB each time Chrome wakes it. MV3 only allows `importScripts` at startup, so it can't be loaded later on demand.
+
 ## C. Providers
 
 **C1. Claude, Gemini and Ollama behind one streaming interface.** See `idea.md` §3.
@@ -70,6 +80,22 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 **C8. After Connect opens the key page, the next popup open lands on Settings.**
 *Why:* Chrome closes the popup as soon as the new tab opens; without this the user would have to find Settings again to paste the key. Uses the same `openMode` flag as "open with last search".
 
+**C9. One function, `TL.streamModel(llm, req, onText)`, for every provider.** It returns `{ ok, text, model, usage: { input, output }, firstMs, ms, stop }`, or `{ ok: false, error, text, ms }` with whatever text arrived before the failure.
+*Why:* a callback for the text plus one returned result is simpler to use than the async iterator the plan described.
+*Changed in v0.1.0:* `idea.md` §3 described an async iterator.
+
+**C10. Claude requests: `output_config: { effort: "low", format: { type: "json_schema", schema } }`, `max_tokens` 4096, streamed with `messages.stream()`.** Opus 5.5 and Sonnet 5.5 go through the beta endpoint with `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`), so a policy decline is retried on a fallback model inside the same call. Haiku 5.5 has no server-side fallback. A final `stop_reason: "refusal"` is a failure: *"Claude declined to sort these tabs."*
+*Why:* sorting tabs is a simple classification task; low effort keeps it fast. Structured output makes the model keep to the schema.
+*Note:* SDK 1.x sends the API key as `Authorization: Bearer`, not `x-api-key`.
+
+**C11. Gemini requests: `generateContentStream` with `responseMimeType: "application/json"` and `responseJsonSchema`.** A `SAFETY` or `PROHIBITED_CONTENT` finish counts as declined. Thinking tokens are counted as output, because they're billed as output.
+
+**C12. Ollama requests: `POST /api/chat` with `stream: true`, `format: <schema>` and `num_predict`.** The NDJSON reply is read line by line, including lines split across network chunks. A reply that ends without a `done` line is an error.
+
+**C13. Every request has a 20-second limit and can be cancelled. A failure keeps the text that arrived.**
+*Why:* the popup must never hang. The partial text is shown to M3's retry, and helps when debugging.
+*Trade-off:* the SDKs' own retries (on 429 and 5xx) happen inside those 20 seconds.
+
 ## F. Privacy
 
 **F1. Model settings, keys included, live in `chrome.storage.local` under `llm`, never in `chrome.storage.sync`.** Disconnect deletes the key. Error messages never repeat the key.
@@ -83,3 +109,6 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 **H1. The model runs every time the popup opens; a reply is reused while nothing has changed.**
 *Why:* the user wants suggestions without an extra click. Reusing the reply when the loose tabs, groups and feedback are the same as last time avoids paying for an identical request. **Sort again** forces a fresh one.
 *Trade-off:* every open with changed tabs costs one request.
+
+**H2. While the popup is still loading, clicking the gear sticks.** Loading used to end by switching to Home, which undid an early click on Settings.
+*Why:* the worker now loads the SDK at startup (B5), so loading takes longer and the early click became easy to hit.

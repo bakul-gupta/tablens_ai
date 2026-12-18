@@ -1,6 +1,6 @@
 # TabLens AI: plan
 
-**Status:** building. M1 done in v0.1.0 (17 Dec 2026); M2 next. Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
+**Status:** building. M1 and M2 done in v0.1.0 (17 Dec 2026); M3 next. Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
 
 ## 1. Problem
 
@@ -44,6 +44,8 @@ provider.stream({ system, messages, schema, signal }) → async iterator of text
 | Gemini | `@google/genai`, official | `responseMimeType: application/json` + `responseSchema` | `generateContentStream` | `gemini-3.5-flash-lite` (GA; thinking level minimal by default) |
 | Ollama | plain `fetch` (local REST) | `format: <schema>` on `/api/chat` | NDJSON stream | first installed model |
 | Fake | none | n/a | replays canned text | used by unit tests and the e2e tests |
+
+*Changed in v0.1.0:* the interface is one function, `TL.streamModel(llm, req, onText)`, which calls `onText` with each piece of text and returns one result (decision C9).
 
 Notes:
 - **Build step.** The two SDKs are bundled into `src/vendor/` with one `esbuild` command (`npm run build`). The rest of the extension stays as plain classic scripts with no build step, like TabLens. The bundle is not committed.
@@ -139,7 +141,7 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 
 - [x] **M0 Setup:** new repo, copied only what's needed from TabLens v0.3.2 (§10), wrote this plan.
 - [x] **M1 Rename and settings:** rename everywhere (Find in tabs stays). Model page in Settings with Connect buttons, key check and Ollama model list.
-- [ ] **M2 Providers and streaming:** `src/llm/` with Claude, Gemini, Ollama and Fake. esbuild bundle. Worker-to-popup streaming over a port.
+- [x] **M2 Providers and streaming:** `src/llm/` with Claude, Gemini, Ollama and Fake. esbuild bundle. Worker-to-popup streaming over a port.
 - [ ] **M3 Schema, validation, retry, fallback** (§4), with unit tests on the Fake provider covering: valid, bad JSON, wrong shape, unknown tab, retry succeeds, retry fails.
 - [ ] **M4 Prompt and popup:** prompt builder (§5), streaming panel turning into chips, new-group chips, status line.
 - [ ] **M5 Learning:** feedback events, the prompt's "past choices" section, tests.
@@ -154,6 +156,14 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 - **`src/llm/sdk-entry.mjs` → `npm run build` → `src/vendor/sdk.js`** (B1, B2).
 - **Tests:** `tests/connect.test.js` (11 unit tests with fake SDKs and a fake fetch) and `tests/e2e/model.js` (15 checks in Chrome, with faked provider answers; `REAL_NETWORK=1` sends a junk key to the real APIs).
 - **Not yet:** nothing uses the model for grouping. That is M2–M4.
+
+### What's built (M2, v0.1.0)
+
+- **`src/llm/providers.js`:** `TL.streamModel` for Claude, Gemini, Ollama and a fake provider for tests, with the 20 s limit, cancel, and plain error messages (C9–C13).
+- **Worker ↔ popup port `llm`** (B3, B4). The worker loads the SDK bundle at startup (B5).
+- **Tests:** `tests/providers.test.js` (12 unit tests with fake SDKs and streams) and `tests/e2e/stream.js` (15 checks in Chrome). In that test a slow fake Ollama server shows the first text reaching the popup about 750 ms before the reply ends, while Claude and Gemini run through the real SDKs in the worker against faked answers.
+- **Fixed on the way:** an early click on the gear while the popup was loading got undone (H2).
+- **Not yet:** nothing in the popup starts a request. The prompt, validation and suggestion chips are M3–M4.
 
 ## 9. Name
 

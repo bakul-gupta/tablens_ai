@@ -875,7 +875,7 @@
       $("q").value = lastFind.query;
       $("q").select();
       search();
-    } else show("home");
+    } else if (view === "home") show("home"); // the user may already have clicked the gear while we loaded
     $("q").focus();
     await loadHome();
   })();

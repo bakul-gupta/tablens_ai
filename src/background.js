@@ -2,7 +2,12 @@
 // Responsibilities: index page text, score tabs for a keyword, create/undo groups,
 // coordinate Find across tabs and reveal matches. Holds no state that matters
 // in memory: anything that must survive the worker sleeping goes to storage.
-importScripts("lib/stem.js", "lib/tokenize.js", "lib/query.js", "lib/bm25f.js", "lib/match.js", "lib/store.js", "lib/suggest.js");
+importScripts("lib/stem.js", "lib/tokenize.js", "lib/query.js", "lib/bm25f.js", "lib/match.js", "lib/store.js", "lib/suggest.js", "llm/connect.js", "llm/providers.js");
+try {
+  importScripts("vendor/sdk.js"); // built by `npm run build`; without it Claude and Gemini report that it's missing
+} catch (e) {
+  console.warn("TabLens AI: vendor/sdk.js not built; keyword grouping and Ollama still work");
+}
 
 const TL = self.TL;
 
@@ -432,6 +437,31 @@ chrome.runtime.onConnect.addListener((port) => {
       post({ type: "progress", searched, total: tabs.length });
     });
     post({ type: "done", searched, total: tabs.length, matchedTabs });
+  });
+});
+
+// ---------------------------------------------------------------- model (M2)
+// Port "llm": the popup sends { type: "run", req } and gets { type: "text", text } as the reply
+// arrives, then { type: "done", result }. { type: "stop" } cancels. If the popup closes, the
+// request still finishes (M4 caches the result for the next open).
+// shortcut: the popup supplies the prompt (req) until M4 builds it here from the tabs.
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "llm") return;
+  // Only our own pages may spend the user's model credit; content scripts can't.
+  if (!port.sender || port.sender.id !== chrome.runtime.id || !(port.sender.url || "").startsWith(chrome.runtime.getURL(""))) return port.disconnect();
+  let alive = true;
+  let ctl = null;
+  port.onDisconnect.addListener(() => { alive = false; });
+  const post = (m) => { if (alive) port.postMessage(m); };
+  port.onMessage.addListener(async (msg) => {
+    if (msg.type === "stop") return ctl && ctl.abort(new Error("stopped"));
+    if (msg.type !== "run") return;
+    if (ctl) ctl.abort(new Error("replaced"));
+    const mine = (ctl = new AbortController());
+    const llm = TL.llmSettings((await chrome.storage.local.get("llm")).llm);
+    const result = await TL.streamModel(llm, Object.assign({}, msg.req, { signal: mine.signal }), (text) => post({ type: "text", text }));
+    if (ctl === mine) ctl = null;
+    post({ type: "done", result });
   });
 });
 
