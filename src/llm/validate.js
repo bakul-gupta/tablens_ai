@@ -197,6 +197,5 @@
   TL.REPLY_SCHEMA = REPLY_SCHEMA;
   TL.GROUP_COLORS = COLORS;
   TL.validateReply = validateReply;
-  TL.extractJson = extractJson;
   TL.askModel = askModel;
 })(globalThis);

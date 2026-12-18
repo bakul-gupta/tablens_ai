@@ -285,7 +285,7 @@ select {
   border-top: 1px solid var(--rule);
 }
 .status { flex: 1; margin: 0; color: var(--ink-2); font-size: 12px; }
-.status .err, .status span.err { color: #d93025; }
+.status .err { color: #d93025; }
 .textbtn { border: 0; background: none; padding: 0; color: var(--focus); font-weight: 500; cursor: pointer; }
 .textbtn.danger { color: #d93025; font-weight: 400; }
 

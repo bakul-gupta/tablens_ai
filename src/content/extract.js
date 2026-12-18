@@ -32,10 +32,8 @@
   return {
     url: location.href,
     title: document.title || "",
-    lang: (document.documentElement.lang || "").slice(0, 10),
     meta,
     headings,
     text: text.slice(0, TEXT_LIMIT),
-    truncated: text.length > TEXT_LIMIT,
   };
 })();

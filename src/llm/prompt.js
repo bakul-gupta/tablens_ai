@@ -112,9 +112,7 @@
     return { system: SYSTEM, user, tabIds: sent.map((t) => t.id), groups: groups.map((gr) => gr.name), sent, left: eligible.length - sent.length };
   }
 
-  TL.PROMPT_MAX_TABS = MAX_TABS;
   TL.buildPrompt = buildPrompt;
   TL.feedbackEvent = feedbackEvent;
   TL.addFeedback = addFeedback;
-  TL.FEEDBACK_SENT = FEEDBACK_SENT;
 })(globalThis);

@@ -97,7 +97,6 @@
   }
 
   TL.PROVIDERS = PROVIDERS;
-  TL.DEFAULT_LLM = DEFAULT_LLM;
   TL.llmSettings = withDefaults;
   TL.checkProvider = check;
   TL.explainProviderError = explain;

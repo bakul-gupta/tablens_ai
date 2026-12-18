@@ -81,7 +81,7 @@
       const h = hostOf(t.url);
       if (h) domains[h] = (domains[h] || 0) + 1;
     }
-    return { terms: normalize(top(sum, MAX_TERMS)), domains: top(domains, MAX_DOMAINS), size: tabs.length };
+    return { terms: normalize(top(sum, MAX_TERMS)), domains: top(domains, MAX_DOMAINS) };
   }
 
   function blend(oldMap, newMap, oldWeight, cap) {
@@ -228,7 +228,6 @@
         name: open ? open.title : p.name,
         color: open ? open.color : p.color,
         groupId: open ? open.id : null,
-        lastSeenAt: p.lastSeenAt,
         tabs,
         reasons: [...[...rules].map((r) => "Matches your rule “" + r + "”"), ...reasonsFor(tabs, vectors, p, surface)],
       });
@@ -314,5 +313,5 @@
     return out;
   }
 
-  Object.assign(TL, { SUGGEST, idfFor, vectorFor, cosine, snapshot, upsertProfile, pruneProfiles, suggest, surfaceMap, hostOf, ruleMatches });
+  Object.assign(TL, { idfFor, vectorFor, snapshot, upsertProfile, pruneProfiles, suggest, surfaceMap, ruleMatches });
 })(typeof globalThis !== "undefined" ? globalThis : self);

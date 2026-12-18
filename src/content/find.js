@@ -80,11 +80,11 @@
   }
 
   // ---------- public: scan ----------
-  function scan(query, opts, limit) {
+  function scan(query, opts) {
     const { re, error } = TL.buildMatcher(query, opts);
     if (!re) return { count: 0, snippets: [], error };
     const { str } = collect();
-    const { ranges, capped } = TL.findAll(str, re, limit || TL.MAX_PER_TEXT);
+    const { ranges, capped } = TL.findAll(str, re, TL.MAX_PER_TEXT);
     return {
       count: ranges.length,
       capped,

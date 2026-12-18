@@ -85,14 +85,11 @@ async function extractTab(tab) {
   if (!page || !page.url) return null;
   const rec = {
     url: page.url,
-    tabId: tab.id,
     fetchedAt: Date.now(),
     title: page.title,
-    lang: page.lang,
     meta: page.meta,
     headings: page.headings,
     text: page.text,
-    truncated: page.truncated,
     fields: {
       meta: TL.countTerms(TL.terms(page.meta)),
       headings: TL.countTerms(TL.terms(page.headings)),
@@ -463,17 +460,17 @@ chrome.runtime.onConnect.addListener((port) => {
     const id = (current = msg.id);
     const post = (m) => { if (alive && id === current) port.postMessage(Object.assign({ id }, m)); };
     const { re, error } = TL.buildMatcher(msg.query, msg.opts);
-    if (!re) return post({ type: "done", error, searched: 0, total: 0, matchedTabs: 0 });
+    if (!re) return post({ type: "done", error, searched: 0, total: 0 });
     const tabs = await chrome.tabs.query(msg.scope === "window" ? { windowId: msg.windowId } : {});
-    let searched = 0, matchedTabs = 0;
+    let searched = 0;
     await pool(tabs, FIND_CONCURRENCY, async (tab) => {
       if (id !== current || !alive) return;
       const r = await withTimeout(findInTab(tab, msg.query, msg.opts, re), 3000, null);
       searched++;
-      if (r && r.count + r.titleHits + r.urlHits > 0) { matchedTabs++; post({ type: "result", result: r }); }
+      if (r && r.count + r.titleHits + r.urlHits > 0) post({ type: "result", result: r });
       post({ type: "progress", searched, total: tabs.length });
     });
-    post({ type: "done", searched, total: tabs.length, matchedTabs });
+    post({ type: "done", searched, total: tabs.length });
   });
 });
 
@@ -699,7 +696,7 @@ async function intoInbox(tab, s) {
   updateBadge();
 }
 
-// ---------------------------------------------------------------- automatic filing (v0.3.2)
+// ---------------------------------------------------------------- automatic filing
 // A group the user switched to "automatic" takes new tabs that match one of its
 // rules straight away, but only while it is open: TabLens AI never creates a group
 // silently. Two undos of an automatic move switch it off again.
@@ -819,8 +816,7 @@ async function saveRule(name, color, groupId, rule) {
   if (!s.suggestEnabled || isInbox({ title: name }, s)) return;
   await profileQueue(async () => {
     const { profiles = [] } = await chrome.storage.local.get("profiles");
-    const key = name.trim().toLowerCase();
-    let p = profiles.find((x) => x.name.trim().toLowerCase() === key);
+    let p = profiles.find((x) => nameKey(x.name) === nameKey(name));
     // new profile with no words yet: the group's snapshot fills them in a few seconds later
     if (!p) p = TL.upsertProfile(profiles, { name, color, groupId, source: "tablens", snap: { terms: {}, domains: {} }, now: Date.now() });
     p.rules = [rule, ...(p.rules || []).filter((x) => x !== rule)].slice(0, MAX_RULES);
@@ -968,15 +964,14 @@ async function listProfiles() {
 async function listGroups({ windowId }) {
   const s = await getSettings();
   const open = (await chrome.tabGroups.query({ windowId })).filter((g) => !isInbox(g, s));
-  const key = (name) => (name || "").trim().toLowerCase();
   const profiles = await listProfiles();
-  const byName = new Map(profiles.map((p) => [key(p.name), p.id]));
+  const byName = new Map(profiles.map((p) => [nameKey(p.name), p.id]));
   const counts = {};
   for (const t of await chrome.tabs.query({ windowId })) counts[t.groupId] = (counts[t.groupId] || 0) + 1;
-  const openNames = new Set(open.map((g) => key(g.title)));
+  const openNames = new Set(open.map((g) => nameKey(g.title)));
   return [
-    ...open.map((g) => ({ groupId: g.id, name: g.title || "", color: g.color, open: true, count: counts[g.id] || 0, profileId: (g.title && byName.get(key(g.title))) || null })),
-    ...profiles.filter((p) => !openNames.has(key(p.name))).map((p) => ({ groupId: null, name: p.name, color: p.color, open: false, count: 0, profileId: p.id })),
+    ...open.map((g) => ({ groupId: g.id, name: g.title || "", color: g.color, open: true, count: counts[g.id] || 0, profileId: (g.title && byName.get(nameKey(g.title))) || null })),
+    ...profiles.filter((p) => !openNames.has(nameKey(p.name))).map((p) => ({ groupId: null, name: p.name, color: p.color, open: false, count: 0, profileId: p.id })),
   ];
 }
 // New colour for a remembered group. Open groups with its name change too, or
@@ -989,9 +984,8 @@ async function recolorProfile({ id, color }) {
     if (!p) return { ok: false, error: "That group has been forgotten." };
     p.color = color;
     await chrome.storage.local.set({ profiles });
-    const key = p.name.trim().toLowerCase();
     for (const g of await chrome.tabGroups.query({})) {
-      if ((g.title || "").trim().toLowerCase() === key) await chrome.tabGroups.update(g.id, { color }).catch(() => {});
+      if (nameKey(g.title) === nameKey(p.name)) await chrome.tabGroups.update(g.id, { color }).catch(() => {});
     }
     return { ok: true };
   });
@@ -1062,7 +1056,7 @@ const handlers = {
   undoAutoFile: (m) => undoAutoFile(m),
 };
 
-// ---------------------------------------------------------------- toolbar icon menu (v0.3.2)
+// ---------------------------------------------------------------- toolbar icon menu
 // Right-click the TabLens AI icon: sort Unsorted, undo or redo, without opening the popup.
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
