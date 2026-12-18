@@ -252,3 +252,7 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **H10. The past-choices list (E13) is folded away under the count, as *Show past choices*.** A short note above it says the 20 newest go with each request. The list scrolls inside 220 px. After ×, focus moves to the row that took its place, or to **Forget my past choices** when none is left.
 *Why:* up to 200 lines would push the rest of Settings far down; most people look only now and then.
+
+**H11. The extension icon is the "grouped chips" logo:** three coloured bars (blue, green, pink) for tab groups and a magnifier for Find, white strokes on near-black (#0E0E10), with rounded corners. The source is `src/icons/icon.svg`; `icon16/32/48/128.png` are rendered from it with a transparent background. It replaces the blue tab-bracket-and-lens icon inherited from TabLens.
+*Why:* chosen by the user from three options, to mark TabLens AI as its own product and to match the launch video. The bars stay readable at 16 px; the dark tile stands out on light and dark toolbars.
+*Trade-off:* at 16 px the three colours blur into small stripes. If the PNGs need regenerating, render the SVG at each size with a transparent background (no script is kept in the repo).
