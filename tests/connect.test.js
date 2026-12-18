@@ -105,6 +105,41 @@ test("ollama: not running, no models, bad address", async () => {
   assert.match((await TL.checkProvider("ollama", { url: "localhost:11434" }, { fetch: fakeFetch({ status: 200, body: {} }) })).error, /must start with http/);
 });
 
+test("chrome: no key, Gemini Nano, nothing connected by default", () => {
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(TL.llmSettings(undefined).chrome)), { model: "gemini-nano", ok: false });
+});
+
+const lmFake = (state, seen = {}) => ({
+  availability: async (o) => { seen.opts = o; return state; },
+  create: async (o) => { seen.created = true; o.monitor({ addEventListener: (ev, fn) => { seen.event = ev; fn({ loaded: 0.5 }); fn({ loaded: 1 }); } }); return { destroy() { seen.destroyed = true; } }; },
+});
+
+test("chrome: available is connected without downloading", async () => {
+  const seen = {};
+  const r = await TL.checkProvider("chrome", {}, { languageModel: lmFake("available", seen) });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.models[0].id, "gemini-nano");
+  assert.ok(!seen.created);
+  assert.strictEqual(seen.opts.expectedInputs[0].languages[0], "en");
+});
+
+test("chrome: downloadable starts the download, reports progress, then connects", async () => {
+  const seen = {};
+  const progress = [];
+  const r = await TL.checkProvider("chrome", {}, { languageModel: lmFake("downloadable", seen), onProgress: (f) => progress.push(f) });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(seen.event, "downloadprogress");
+  assert.deepStrictEqual(progress, [0.5, 1]);
+  assert.ok(seen.destroyed);
+});
+
+test("chrome: unavailable, no API, and a download without a click explain what to do", async () => {
+  assert.match((await TL.checkProvider("chrome", {}, { languageModel: lmFake("unavailable") })).error, /can't run Chrome's built-in model/);
+  assert.match((await TL.checkProvider("chrome", {}, { languageModel: null })).error, /doesn't offer a built-in model/);
+  const noClick = { availability: async () => "downloadable", create: async () => { throw Object.assign(new Error("x"), { name: "NotAllowedError" }); } };
+  assert.match((await TL.checkProvider("chrome", {}, { languageModel: noClick })).error, /needs a click/);
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); passed++; console.log("  ok  " + name); }

@@ -1,5 +1,6 @@
 // TabLens AI: one streaming call to the chosen model. Classic script on the TL namespace.
 // Needs TL.explainProviderError (connect.js) and, for Claude and Gemini, globalThis.TLSDK (vendor/sdk.js).
+// Chrome's built-in model uses globalThis.LanguageModel (the Prompt API).
 //
 // TL.streamModel(llm, req, onText, deps) → Promise<result>
 //   llm:    the saved settings (TL.llmSettings); llm.provider picks the model
@@ -11,7 +12,7 @@
   const TL = (g.TL = g.TL || {});
 
   const TIMEOUT_MS = 20000;
-  const OLLAMA_TIMEOUT_MS = 60000; // a local model loading cold took 26 s on an M-series Mac
+  const OLLAMA_TIMEOUT_MS = 60000; // a local model loading cold took 26 s on an M-series Mac; also Chrome's built-in one
   const MAX_TOKENS = 4096;
   // Server-side refusal fallback exists for these; Haiku 5.5 has none.
   const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-sonnet-5-5"]);
@@ -105,6 +106,23 @@
     return { model: end.model || cfg.model, stop: end.done_reason, usage: { input: end.prompt_eval_count || 0, output: end.eval_count || 0 } };
   }
 
+  // Chrome's built-in Gemini Nano. One session per request: the system prompt and any earlier turns
+  // (the retry, M3) go in initialPrompts, the last user turn is prompted with the schema as a constraint.
+  async function builtin(cfg, req, emit, _sdk, _fetch, LM) {
+    if (!LM) throw { message: "This Chrome doesn't offer a built-in model to extensions. Update Chrome, or pick another provider." };
+    const session = await LM.create(Object.assign({
+      signal: req.signal,
+      initialPrompts: [{ role: "system", content: req.system }].concat(req.messages.slice(0, -1)),
+    }, TL.CHROME_LM_OPTS));
+    try {
+      const last = req.messages[req.messages.length - 1];
+      for await (const chunk of session.promptStreaming(last.content, { responseConstraint: req.schema, signal: req.signal })) emit(chunk);
+      return { model: cfg.model, stop: "end", usage: { input: session.inputUsage || 0, output: 0 } }; // the API reports no output count
+    } finally {
+      session.destroy();
+    }
+  }
+
   // For tests: replays cfg.chunks (or the next of cfg.replies, one per call), or fails with cfg.fail.
   // Records each request's messages in cfg.calls when given.
   async function fake(cfg, req, emit) {
@@ -119,7 +137,7 @@
     return { model: "fake", stop: "end", usage: { input: 0, output: 0 } };
   }
 
-  const RUN = { claude, gemini, ollama, fake };
+  const RUN = { claude, gemini, ollama, chrome: builtin, fake };
 
   async function streamModel(llm, req, onText, deps) {
     const p = llm && llm.provider;
@@ -136,14 +154,15 @@
 
     // One signal for the caller's cancel and our timeout.
     const ctl = new AbortController();
-    const limit = (deps && deps.timeoutMs) || (p === "ollama" ? OLLAMA_TIMEOUT_MS : TIMEOUT_MS);
+    const limit = (deps && deps.timeoutMs) || (p === "ollama" || p === "chrome" ? OLLAMA_TIMEOUT_MS : TIMEOUT_MS);
     const timer = setTimeout(() => ctl.abort(new Error("timeout")), limit);
     if (req.signal) req.signal.addEventListener("abort", () => ctl.abort(req.signal.reason), { once: true });
     try {
       const sdk = (deps && deps.sdk) || g.TLSDK;
       if ((p === "claude" || p === "gemini") && !sdk) throw { message: "The model libraries are missing. Run npm run build, then reload the extension." };
       const fetchFn = (deps && deps.fetch) || ((...a) => g.fetch(...a));
-      const r = await RUN[p](cfg, Object.assign({}, req, { signal: ctl.signal }), emit, sdk, fetchFn);
+      const lm = (deps && deps.languageModel) || g.LanguageModel;
+      const r = await RUN[p](cfg, Object.assign({}, req, { signal: ctl.signal }), emit, sdk, fetchFn, lm);
       return Object.assign({ ok: true, text, firstMs, ms: Date.now() - t0 }, r);
     } catch (e) {
       return { ok: false, error: describe(p, e, ctl.signal, limit), text, ms: Date.now() - t0 };

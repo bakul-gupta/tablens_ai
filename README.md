@@ -2,11 +2,11 @@
 
 Private repo: `tablens_ai`.
 
-A Chrome extension that groups your tabs with an LLM: Claude (Haiku 5.5 by default), Gemini 3.5 Flash-Lite or a local Ollama model. Suggestions stream into the popup, every reply is checked against a JSON schema, and the extension learns from the suggestions you accept or reject. With no model connected, it falls back to on-device keyword grouping.
+A Chrome extension that groups your tabs with an LLM: Claude (Haiku 5.5 by default), Gemini 3.5 Flash-Lite, a local Ollama model, or Chrome's own built-in Gemini Nano (free, no key, on this computer). Suggestions stream into the popup, every reply is checked against a JSON schema, and the extension learns from the suggestions you accept or reject. With no model connected, it falls back to on-device keyword grouping.
 
 This is a new product, started from the code of [TabLens](https://github.com/bakul-gupta/tablens) v0.3.2 (MIT). It has its own repo, versions and decision log.
 
-**Status:** v0.2.1. Connect Claude, Gemini or a local Ollama model in Settings and every popup open asks it where your loose tabs belong. The reply streams in, is checked against a schema (one retry), and becomes one-click suggestions; keyword grouping stays as the fallback. It learns from what you accept, reject or move by hand, and Settings can forget it all. A debug mode logs every model call and the JSON parsed from it. The benchmark (M6) was dropped. See [docs/idea.md](docs/idea.md).
+**Status:** v0.2.2. Pick Chrome's built-in model (no key), or connect Claude, Gemini or a local Ollama model in Settings and every popup open asks it where your loose tabs belong. The reply streams in, is checked against a schema (one retry), and becomes one-click suggestions; keyword grouping stays as the fallback. It learns from what you accept, reject or move by hand, and Settings lists those choices and can forget one or all. A debug mode logs every model call and the JSON parsed from it. The benchmark (M6) was dropped. See [docs/idea.md](docs/idea.md).
 
 ## Install (developer mode)
 

@@ -107,6 +107,7 @@
           <option value="claude">Claude</option>
           <option value="gemini">Gemini</option>
           <option value="ollama">Ollama, on this computer</option>
+          <option value="chrome">Built into Chrome: free, on this computer</option>
         </select>
       </label>
       <div class="mrow" id="m-keyrow" hidden>
@@ -156,7 +157,12 @@
       <span id="s-choices"></span>
       <button id="s-forget-choices" class="btn">Forget my past choices</button>
     </div>
-    <p class="hint">Page text is kept only in this browser. With no model connected, nothing leaves it. A connected model gets tab titles, addresses and short snippets, never the full page.</p>
+    <details id="s-choices-box" hidden>
+      <summary>Show past choices</summary>
+      <p class="hint">The 20 newest go with each request, so the model follows them. Press × to forget one.</p>
+      <ul id="s-choice-list" aria-label="Past choices"></ul>
+    </details>
+    <p class="hint">Page text is kept only in this browser. With no model connected, or with Chrome's built-in model, nothing leaves it. A connected model gets tab titles, addresses and short snippets, never the full page.</p>
   </section>
 
   <footer class="foot">

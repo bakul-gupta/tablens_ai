@@ -1,6 +1,6 @@
 # Using TabLens AI
 
-*v0.2.1. With no model connected, TabLens AI groups by keywords, as TabLens did. Connect one and it also asks the model every time you open it.*
+*v0.2.2. With no model connected, TabLens AI groups by keywords, as TabLens did. Connect one and it also asks the model every time you open it.*
 
 ## Install
 
@@ -35,6 +35,14 @@ Same steps with **Gemini**. **Connect Gemini** opens Google AI Studio's key page
 2. Set **Group tabs with** to **Ollama**. The address is `http://localhost:11434` unless you changed it.
 3. Click **Save and check**. The model menu lists the models you have pulled.
 
+### Built into Chrome (free, nothing leaves this computer)
+
+1. Set **Group tabs with** to **Built into Chrome: free, on this computer**. There is no key and no model menu.
+2. Click **Save and check**. The first time, Chrome downloads its model, Gemini Nano (a few GB). The line shows the progress. You can close the popup; Chrome keeps downloading. Press **Save and check** again later to connect.
+3. **Connected ✓** means it's ready.
+
+It needs a recent Chrome on a computer with enough memory or a GPU and free disk space. If yours can't run it, the check says so; pick another provider. It sorts at most 20 tabs at a time (other models: 40), and as a small model it gets more replies wrong, which TabLens AI checks and asks again, as with any model.
+
 ### If the check fails
 
 | Message | What to do |
@@ -44,6 +52,8 @@ Same steps with **Gemini**. **Connect Gemini** opens Google AI Studio's key page
 | *Can't reach …* | Check your internet connection (or that Ollama is running). |
 | *Ollama refused the extension* | Restart Ollama with the `OLLAMA_ORIGINS` line above. |
 | *The model libraries are missing* | Run `npm run build`, then reload the extension in `chrome://extensions`. |
+| *This computer can't run Chrome's built-in model* | Your Chrome or computer can't run Gemini Nano. Pick another provider. |
+| *Chrome needs a click to download its built-in model* | Open Settings and press **Save and check**. |
 
 **Disconnect** deletes the key and goes back to keyword grouping.
 
@@ -68,7 +78,9 @@ If nothing has changed since the last answer (same loose tabs, same groups, same
 
 TabLens AI remembers what you do with suggestions and sends your 20 most recent choices with the next request, so the model can follow them for similar tabs. It records three things: you accepted a suggestion, you pressed **×** on one, and you moved a loose tab into a group yourself (by dragging it). Moves TabLens AI makes, including Undo, are not counted. Each time you do one of these, the next time you open the popup asks the model again instead of showing the saved reply. The remembered groups used by keyword suggestions learn from the same choices.
 
-To wipe them, open Settings: near the bottom, **Forget my past choices** shows how many are stored and deletes them all. It also drops the saved reply, so the next sort asks the model again with no past choices. Your remembered groups (**Your groups**) are separate; each has its own **Forget**.
+To see them, open Settings and click **Show past choices** near the bottom: each line is a tab, its site, what you did and the group, newest first. The 20 newest are the ones sent to the model. Press **×** on a line to forget just that choice; the next sort asks the model again.
+
+To wipe them all, open Settings: near the bottom, **Forget my past choices** shows how many are stored and deletes them all. It also drops the saved reply, so the next sort asks the model again with no past choices. Your remembered groups (**Your groups**) are separate; each has its own **Forget**.
 
 If the model fails (no connection, bad key, a reply that doesn't fit the format twice), the line says *keyword fallback* and why. The keyword suggestions in the Unsorted list keep working either way.
 
@@ -87,7 +99,7 @@ These work with or without a model.
 ## Privacy
 
 - Keys are kept in this browser only (`chrome.storage.local`), never synced to your Google account.
-- With no model connected, nothing leaves the browser.
+- With no model connected, or with Chrome's built-in model, nothing leaves the browser.
 - With a model connected, the provider you pick receives, for each loose tab, its title, its address (without the part after `?` or `#`) and a short snippet (the page's description or first headings), plus your open groups' names, rules and a few example tab titles. Never the full page text, and never pinned or incognito tabs.
 - The text of pages you visit is indexed and kept in this browser only (IndexedDB), for Find and keyword grouping. **Clear saved page text** in Settings deletes it. Chrome doesn't run extensions in incognito windows unless you allow it for TabLens AI on `chrome://extensions`; even then incognito pages are never saved to the index, never sent to a model, and their choices are never recorded.
 - Your choices (see *It learns from your choices*) are kept in this browser only (`chrome.storage.local`, never synced), the newest 200. Each is the tab's title, its site name (for example `tripadvisor.com`, no path), what you did, and the group's name: no full addresses and no page text. The 20 newest go to the model you picked with each request. They are recorded even with no model connected, never for incognito tabs, and **Forget my past choices** deletes them.
@@ -126,4 +138,5 @@ The log keeps the newest 50 calls, never holds your API key, and never leaves th
 | Suggestions look stale | Click **Sort again**. Editing a group's rules or a page finishing indexing doesn't ask again on its own. |
 | A model's group is wrong again and again | Press **×** or move the tab yourself a few times; those choices go with the next request. |
 | A model keeps failing the format check | Turn on **Debug mode** and open the log: the raw reply and the exact check errors show what went wrong. |
-| Tabs missing from the suggestions | Pinned tabs, incognito tabs, and (past 40) the least recently used ones are left out. |
+| Tabs missing from the suggestions | Pinned tabs, incognito tabs, and (past 40, or 20 with Chrome's built-in model) the least recently used ones are left out. |
+| The model keeps doing what I once did by mistake | Settings, **Show past choices**, and press **×** on that choice. |

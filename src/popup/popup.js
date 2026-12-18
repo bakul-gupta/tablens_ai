@@ -829,8 +829,35 @@
     const s = await send({ type: "stats" });
     $("s-stats").textContent = s ? "Text saved for " + plural(s.indexed, "page") : "";
     $("s-choices").textContent = s ? plural(s.choices, "past choice") + " remembered" : "";
+    renderChoices();
     renderProfiles();
     renderModel();
+  }
+
+  // What the model learns from (E7, E8): newest first, each with its own ×.
+  const DID = { accepted: "accepted", rejected: "rejected", moved: "moved by hand to" };
+  async function renderChoices() {
+    const list = (await send({ type: "choices" })) || [];
+    const ul = $("s-choice-list");
+    ul.textContent = "";
+    $("s-choices-box").hidden = !list.length;
+    $("s-choices").textContent = plural(list.length, "past choice") + " remembered";
+    list.forEach((ev, i) => {
+      const li = el("li");
+      li.append(el("span", "ctitle", ev.title), el("span", "meta2", (ev.domain ? ev.domain + " · " : "") + DID[ev.action] + " “" + ev.group + "”"));
+      const x = el("button", "iconbtn small");
+      x.appendChild(icon("i-x"));
+      x.title = "Forget this choice";
+      x.setAttribute("aria-label", "Forget: " + ev.title + ", " + DID[ev.action] + " " + ev.group);
+      x.addEventListener("click", async () => {
+        await send({ type: "forgetChoice", event: ev });
+        await renderChoices();
+        const next = ul.children[Math.min(i, ul.children.length - 1)];
+        (next ? next.querySelector("button") : $("s-forget-choices")).focus(); // keep keyboard users in the list
+      });
+      li.appendChild(x);
+      ul.appendChild(li);
+    });
   }
 
   async function renderProfiles() {
@@ -876,7 +903,8 @@
     $("m-provider").value = p;
     $("m-keyrow").hidden = p !== "claude" && p !== "gemini";
     $("m-urlrow").hidden = p !== "ollama";
-    $("m-modelrow").hidden = $("m-actions").hidden = p === "none";
+    $("m-actions").hidden = p === "none";
+    $("m-modelrow").hidden = p === "none" || p === "chrome"; // one model only
     if (p === "none") return modelState("TabLens AI groups by keywords, on this device. Connect a model for smarter grouping.");
     $("m-connect").textContent = "Connect " + TL.PROVIDERS[p].label;
     $("m-key").value = cfg.key || "";
@@ -890,6 +918,7 @@
     $("m-model").disabled = !models.length && !cfg.model;
     if (cfg.ok) modelState("Connected ✓ " + TL.PROVIDERS[p].label + " is ready.", "ok");
     else if (p === "ollama") modelState("Start Ollama, then press Save and check.");
+    else if (p === "chrome") modelState("No key needed, and tab data stays on this computer. Press Save and check. The first time, Chrome downloads its model (a few GB), which can take several minutes.");
     else modelState("Press Connect " + TL.PROVIDERS[p].label + " to open its key page, create a key, then paste it here.");
   }
 
@@ -904,14 +933,14 @@
     const p = llm.provider;
     const cfg = llm[p];
     if (p === "ollama") cfg.url = $("m-url").value.trim();
-    else cfg.key = $("m-key").value.trim();
+    else if (p !== "chrome") cfg.key = $("m-key").value.trim();
     cfg.model = $("m-model").value || cfg.model;
     $("m-check").disabled = true;
     modelState("Checking…");
     let r;
     try {
-      if (p !== "ollama") await sdkReady();
-      r = await TL.checkProvider(p, cfg);
+      if (p === "claude" || p === "gemini") await sdkReady();
+      r = await TL.checkProvider(p, cfg, { onProgress: (f) => modelState("Chrome is downloading its built-in model… " + Math.round(f * 100) + "%. You can close this; press Save and check again later.") });
     } catch (e) {
       r = { ok: false, error: e.message };
     }
@@ -963,6 +992,7 @@
   $("s-debug-open").addEventListener("click", () => chrome.tabs.create({ url: chrome.runtime.getURL("popup/debug.html") }));
   $("s-forget-choices").addEventListener("click", async () => {
     await send({ type: "forgetChoices" });
+    await renderChoices();
     $("s-choices").textContent = "Forgotten. The next sort starts fresh.";
   });
 

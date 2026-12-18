@@ -25,24 +25,34 @@
       label: "Ollama",
       models: [],
     },
+    // Chrome's Prompt API: Gemini Nano on this computer. No key, no account, nothing leaves the device.
+    chrome: {
+      label: "Chrome's built-in model",
+      models: [{ id: "gemini-nano", label: "Gemini Nano (on this computer)" }],
+    },
   };
 
+  // Told to every LanguageModel call, so Chrome knows the language it must handle.
+  const CHROME_LM_OPTS = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
+
   const DEFAULT_LLM = {
-    provider: "none", // none | claude | gemini | ollama
+    provider: "none", // none | claude | gemini | ollama | chrome
     claude: { key: "", model: "claude-haiku-5-5", ok: false },
     gemini: { key: "", model: "gemini-3.5-flash-lite", ok: false },
     ollama: { url: "http://localhost:11434", model: "", ok: false },
+    chrome: { model: "gemini-nano", ok: false },
   };
 
   function withDefaults(saved) {
     const s = saved || {};
     const out = { provider: s.provider || DEFAULT_LLM.provider };
-    for (const p of ["claude", "gemini", "ollama"]) out[p] = Object.assign({}, DEFAULT_LLM[p], s[p] || {});
+    for (const p of Object.keys(PROVIDERS)) out[p] = Object.assign({}, DEFAULT_LLM[p], s[p] || {});
     return out;
   }
 
   // One cheap call that proves the settings work. Listing models costs no tokens.
   // Returns { ok: true, models: [{id,label}] } or { ok: false, error }.
+  // deps.onProgress(fraction) reports the download of Chrome's built-in model.
   async function check(provider, cfg, deps) {
     const sdk = (deps && deps.sdk) || g.TLSDK;
     const fetchFn = (deps && deps.fetch) || ((...a) => g.fetch(...a));
@@ -72,6 +82,19 @@
         if (!models.length) return { ok: false, error: "Ollama is running but has no models. Run: ollama pull llama3.2" };
         return { ok: true, models: models.map((m) => ({ id: m.name, label: m.name })) };
       }
+      if (provider === "chrome") {
+        const LM = (deps && deps.languageModel) || g.LanguageModel;
+        if (!LM) return { ok: false, error: "This Chrome doesn't offer a built-in model to extensions. Update Chrome, or pick another provider." };
+        const a = await LM.availability(CHROME_LM_OPTS);
+        if (a === "unavailable") return { ok: false, error: "This computer can't run Chrome's built-in model (it needs more memory or a GPU, and free disk space). Pick another provider." };
+        if (a !== "available") { // downloadable | downloading: create() starts the download and needs this click
+          const s = await LM.create(Object.assign({
+            monitor(m) { m.addEventListener("downloadprogress", (e) => deps && deps.onProgress && deps.onProgress(e.loaded)); },
+          }, CHROME_LM_OPTS));
+          s.destroy();
+        }
+        return { ok: true, models: PROVIDERS.chrome.models };
+      }
       return { ok: false, error: "Pick a provider." };
     } catch (e) {
       return { ok: false, error: explain(provider, e) };
@@ -86,6 +109,11 @@
       if (status) return "Ollama answered with error " + status + ".";
       return "Can't reach Ollama. Is it running? Start it with: OLLAMA_ORIGINS=chrome-extension://* ollama serve";
     }
+    if (provider === "chrome") {
+      if (e && e.name === "NotAllowedError") return "Chrome needs a click to download its built-in model. Open Settings and press Save and check.";
+      if (e && e.name === "QuotaExceededError") return "Too many tabs for Chrome's built-in model at once.";
+      return "Chrome's built-in model failed" + (e && e.message ? ": " + e.message : ".");
+    }
     const name = PROVIDERS[provider] ? PROVIDERS[provider].label : provider;
     if (status === 400 && provider === "gemini") return "Gemini rejected the key. Check it and paste it again.";
     if (status === 401) return name + " rejected the key. Check it and paste it again.";
@@ -97,6 +125,7 @@
   }
 
   TL.PROVIDERS = PROVIDERS;
+  TL.CHROME_LM_OPTS = CHROME_LM_OPTS;
   TL.llmSettings = withDefaults;
   TL.checkProvider = check;
   TL.explainProviderError = explain;

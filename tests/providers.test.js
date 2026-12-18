@@ -156,6 +156,48 @@ test("ollama: a build without structured output (501) is asked again with the sc
   assert.match(bodies[1].messages[0].content, /^Sort tabs\.\n\nReply with JSON only, matching this JSON schema:\n\{"type":"object"\}$/);
 });
 
+// ---------- Chrome's built-in model (a fake LanguageModel)
+function fakeLM({ chunks = [], error, seen = {} }) {
+  return {
+    create: async (opts) => {
+      seen.create = opts;
+      return {
+        inputUsage: 900,
+        promptStreaming(input, o) { seen.input = input; seen.prompt = o; return (async function* () { for (const c of chunks) yield c; if (error) throw error; })(); },
+        destroy() { seen.destroyed = true; },
+      };
+    },
+  };
+}
+
+test("chrome: system and earlier turns go in initialPrompts, the last turn is prompted with the schema", async () => {
+  const seen = {};
+  const { parts, onText } = collect();
+  const r = await TL.streamModel(llm("chrome", { ok: true }), REQ, onText, { languageModel: fakeLM({ chunks: ['{"a"', ":1}"], seen }) });
+  assert.strictEqual(r.ok, true, r.error);
+  assert.strictEqual(r.text, '{"a":1}');
+  assert.deepStrictEqual(parts, ['{"a"', ":1}"]);
+  assert.deepStrictEqual(plain(seen.create.initialPrompts), [{ role: "system", content: "Sort tabs." }, { role: "user", content: "tabs…" }, { role: "assistant", content: "{" }]);
+  assert.deepStrictEqual(plain(seen.create.expectedInputs), [{ type: "text", languages: ["en"] }]);
+  assert.strictEqual(seen.input, "again");
+  assert.deepStrictEqual(plain(seen.prompt.responseConstraint), { type: "object" });
+  assert.ok(seen.prompt.signal, "can be cancelled");
+  assert.strictEqual(r.model, "gemini-nano");
+  assert.deepStrictEqual(plain(r.usage), { input: 900, output: 0 });
+  assert.ok(seen.destroyed, "the session is freed");
+});
+
+test("chrome: a missing API or a failing model gives a plain message and frees the session", async () => {
+  assert.match((await TL.streamModel(llm("chrome", { ok: true }), REQ, () => {}, { languageModel: null })).error, /doesn't offer a built-in model/);
+  const seen = {};
+  const quota = Object.assign(new Error("too long"), { name: "QuotaExceededError" });
+  const r = await TL.streamModel(llm("chrome", { ok: true }), REQ, () => {}, { languageModel: fakeLM({ chunks: ["{"], error: quota, seen }) });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.text, "{");
+  assert.match(r.error, /Too many tabs for Chrome's built-in model/);
+  assert.ok(seen.destroyed);
+});
+
 // ---------- shared behaviour (fake provider)
 test("no provider, or an SDK that isn't built, fail with a plain message", async () => {
   assert.match((await TL.streamModel(TL.llmSettings({}), REQ, () => {})).error, /No model connected/);

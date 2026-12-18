@@ -155,6 +155,22 @@ test("past choices are page data: cleaned like every other title", () => {
   assert.ok(!u.includes('"G"'), "an unknown action is skipped");
 });
 
+test("maxTabs sends fewer tabs (Chrome's built-in model) and counts the rest as left", () => {
+  const tabs = Array.from({ length: 30 }, (_, i) => ({ id: i, title: "T" + i, url: "https://e.com/" + i, lastAccessed: i }));
+  const r = TL.buildPrompt({ tabs, groups: [], maxTabs: 20 });
+  assert.strictEqual(r.tabIds.length, 20);
+  assert.strictEqual(r.left, 10);
+  assert.strictEqual(r.tabIds[0], 29, "most recently used first");
+});
+
+test("removeFeedback forgets exactly one matching choice", () => {
+  const a = { at: 1, title: "A", domain: "a.com", action: "accepted", group: "G" };
+  const b = { at: 1, title: "B", domain: "b.com", action: "accepted", group: "G" }; // same time (Accept all)
+  const list = [a, b, Object.assign({}, a)];
+  assert.deepStrictEqual(TL.removeFeedback(list, a), [b, a]);
+  assert.strictEqual(TL.removeFeedback(list, { at: 9, title: "A", action: "accepted", group: "G" }), list, "no match leaves the list alone");
+});
+
 test("the system prompt tells the model to follow past choices, with or without events", () => {
   assert.match(build().system, /Follow the person's past choices/);
   assert.strictEqual(build().system, build({ feedback: [{ at: 1, title: "a", domain: "b", action: "moved", group: "c" }] }).system);

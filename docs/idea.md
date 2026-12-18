@@ -1,6 +1,6 @@
 # TabLens AI: plan
 
-**Status:** shipped v0.2.1 (18 Dec 2026): v0.2.0 plus better JSON parsing and a debug mode (below). M1–M5 and M7 done; M6 (benchmark) dropped (A8). Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
+**Status:** shipped v0.2.2 (18 Dec 2026): v0.2.1 plus Chrome's built-in model as a free, on-device provider and a list of past choices you can forget one by one (below). M1–M5 and M7 done; M6 (benchmark) dropped (A8). Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
 
 ## 1. Problem
 
@@ -46,6 +46,8 @@ provider.stream({ system, messages, schema, signal }) → async iterator of text
 | Gemini | `@google/genai`, official | `responseMimeType: application/json` + `responseSchema` | `generateContentStream` | `gemini-3.5-flash-lite` (GA; thinking level minimal by default) |
 | Ollama | plain `fetch` (local REST) | `format: <schema>` on `/api/chat` | NDJSON stream | first installed model |
 | Fake | none | n/a | replays canned text | used by unit tests and the e2e tests |
+
+*Changed in v0.2.2:* a fourth provider, **Chrome's built-in model** (Gemini Nano through the Prompt API, `LanguageModel`): no key, `responseConstraint` for the schema, `promptStreaming()` for the stream, at most 20 tabs per request (C16–C18, E12).
 
 *Changed in v0.1.0:* the interface is one function, `TL.streamModel(llm, req, onText)`, which calls `onText` with each piece of text and returns one result (decision C9).
 
@@ -212,6 +214,13 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 - **Better JSON parsing** (D6, D7): the reply's JSON object is found inside code fences and surrounding sentences, with braces in strings handled; syntax errors give line, column and nearby text. Fewer retries for local models without structured output.
 - **Debug mode** (F5, H9): a Settings switch logs every model call (request as sent, raw reply, parser fixes, parsed JSON, check errors, timings, tokens) on this device; **Open log** shows them on a debug page. Turning it off deletes the log.
 - **Tests:** `tests/validate.test.js` 19 (4 new: extraction, unclosed fence, error position, per-attempt records); `tests/e2e/stream.js` 65 (11 new: a fenced reply with text around it sorts first time; the log's contents, retry attempts, no API key or query string; the debug page; switching off deletes the log).
+
+### Added in v0.2.2
+
+- **Chrome's built-in model** (C16–C18, E12, F6): *Built into Chrome* in the provider menu. No key; Save and check downloads Gemini Nano the first time, with progress. Sorts run on the device, 20 tabs at a time.
+- **Past choices in Settings** (E13, H10): *Show past choices* lists what the model learns from, newest first; × forgets one.
+- **Tests:** unit tests 106 (connect 15, providers 15, prompt 17, among others; new: the built-in model's check, download progress, request shape and errors; `maxTabs`; `removeFeedback`). E2E: `model.js` 17, `stream.js` 68 (new: the provider's Settings rows and check; the list, forgetting one choice, focus).
+- **Not done:** no real sort with Gemini Nano yet (Chrome for Testing reports it unavailable), so its reply quality and the 20-tab cap are unmeasured.
 
 ## 9. Name
 

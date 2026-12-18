@@ -315,8 +315,21 @@ const BAD = ['{"assignments":[{"tab":999999,', '"group":"Goa trip","reason":""}]
   check("Prompt: only the hand move says 'by hand', and no URL path leaks", (turn.match(/moved by hand/g) || []).length === 1 && !/trip-flights|trip-hotels|SECRET_QUERY/.test(turn.split("TABS TO SORT")[0]));
   check("Prompt: the system rule about past choices is sent", /Follow the person's past choices/.test(ollamaBody.messages[0].content));
 
+  // ---------------------------------------------------------------- the past-choices list in Settings
+  await popup.reload();
+  await popup.click("#settings-btn");
+  await popup.waitForFunction(() => document.querySelectorAll("#s-choice-list li").length === 5, null, { timeout: 5000 });
+  const firstRow = await popup.textContent("#s-choice-list li");
+  check("Settings: past choices are listed, newest first", /^Goa beach hotels.*localhost · moved by hand to “Goa trip”$/.test(firstRow), firstRow);
+  await popup.click("#s-choices-box summary");
+  await popup.click("#s-choice-list li button");
+  await popup.waitForFunction(() => document.querySelectorAll("#s-choice-list li").length === 4, null, { timeout: 5000 });
+  fb = await feedback();
+  check("Settings: × forgets that one choice only", fb.length === 4 && !fb.some((e) => e.action === "moved"), JSON.stringify(fb.map((e) => e.action)));
+  check("Settings: focus stays in the list", await popup.evaluate(() => document.activeElement.closest("#s-choice-list") !== null));
+
   // ---------------------------------------------------------------- forget my past choices
-  check("Settings: stats count the stored choices", (await popup.evaluate(() => chrome.runtime.sendMessage({ type: "stats" }))).choices === 5);
+  check("Settings: stats count the stored choices", (await popup.evaluate(() => chrome.runtime.sendMessage({ type: "stats" }))).choices === 4);
   await popup.evaluate(() => chrome.runtime.sendMessage({ type: "forgetChoices" }));
   const cacheKeys = await popup.evaluate(async () => Object.keys(await chrome.storage.session.get(null)).filter((k) => k.startsWith("sortCache:")));
   check("Forget: choices and every saved model reply are deleted", (await feedback()).length === 0 && cacheKeys.length === 0, cacheKeys.join(","));

@@ -1,4 +1,4 @@
-# TabLens AI: decision log (v0.2.1)
+# TabLens AI: decision log (v0.2.2)
 
 Every decision taken while building, with the reason and the trade-off.
 Format: **Decision**, then *why*, then *trade-off / revisit when*.
@@ -65,6 +65,7 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **C1. Claude, Gemini and Ollama behind one streaming interface.** See `idea.md` §3.
 *Why:* lets the user choose paid quality, a free tier or fully local, on the same code.
+*Changed in v0.2.2:* a fourth provider, Chrome's built-in model (C16).
 
 **C2. "Connect" opens the provider's key page and the user pastes a key back; no OAuth.**
 *Why:* Anthropic offers no OAuth login that third-party apps can use for API access, and Google OAuth for Gemini needs a verified OAuth client.
@@ -112,6 +113,18 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **C15. Ollama gets a 60-second limit.**
 *Why:* loading `gemma4:e4b` cold took 26 s on this Mac, so the first sort of the day would always have hit 20 s. Warm, the same model answered in about 9 s.
+*Changed in v0.2.2:* Chrome's built-in model gets the same limit (C18).
+
+**C16. A fourth provider: Chrome's built-in model, Gemini Nano through the Prompt API (`LanguageModel`), provider id `chrome`, shown as *Built into Chrome: free, on this computer*.** No key, no account, no model menu (one model, `gemini-nano`). Chosen by the user on 18 Dec 2026, after a comparison with Chrome, Edge, Firefox, Arc and AI Group Tabs.
+*Why:* setup was the biggest hurdle: every other provider needs a key or a running Ollama, while the browsers' own tab AI works with none. Gemini Nano costs nothing and tab data never leaves the computer.
+*Trade-off:* it needs a recent Chrome, enough memory or a GPU and free disk space, and Chrome downloads the model (a few GB) the first time. A small model slips more often; the reply check and retry (D2, D4) catch that. It was tested only with a faked `LanguageModel` and in Chrome for Testing 160, which exposes the API to the popup and the service worker but reports the model `unavailable`. No real sort has run on it yet. *Revisit when:* the first real run shows how often its replies fail the check.
+
+**C17. The check for Chrome's built-in model asks `LanguageModel.availability()`.** `available` is connected at once. `downloadable` or `downloading` calls `LanguageModel.create()` from the **Save and check** click, which starts the download, shows its progress in the status line, and connects when it finishes. `unavailable`, or no `LanguageModel` at all, gives a plain reason and suggests another provider.
+*Why:* Chrome only starts the download from a user's click, and the popup's click is the only one the extension gets. The service worker has none, so a sort can't start the download (it reports *needs a click* instead).
+*Trade-off:* if the popup closes mid-download, Chrome keeps downloading, but the person must press Save and check again to connect.
+
+**C18. Requests to Chrome's built-in model: one session per request.** The system prompt and every earlier turn (the retry, D4) go in `initialPrompts`; the last user turn goes to `promptStreaming()` with the reply schema as `responseConstraint`. Input and output language are declared as English. The session is destroyed afterwards. 60-second limit, as for Ollama. Usage reports the session's `inputUsage`; output tokens are 0 because the API doesn't report them.
+*Why:* the same `TL.streamModel` contract as the other providers (C9), so the check, retry, fallback and debug log work unchanged. A fresh session per request keeps one sort from leaking into the next.
 
 ## D. Schema and validation
 
@@ -174,7 +187,15 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **E11. Settings has "Forget my past choices", next to "Clear saved page text".** It shows how many choices are stored (*N past choices remembered*) and one click deletes the whole `feedback` list (worker message `forgetChoices`, queued with the other feedback writes). It also deletes every saved model reply (`sortCache:*` in `chrome.storage.session`), so the next sort asks the model again and the prompt has no past-choices section. Remembered groups (keyword profiles) are not touched: they have their own **Forget** buttons.
 *Why:* E7 promised a way out, and a person who clears their history shouldn't see a reply built from it (B6 would keep it stored). No confirmation step and no list of the events: one tap, nothing to undo but nothing valuable lost, since choices rebuild as you use it.
-*Trade-off:* it's all or nothing; there is no way to delete one choice. *Revisit when:* people want that.
+*Trade-off:* it's all or nothing; there is no way to delete one choice. *Changed in v0.2.2:* single choices can be forgotten too (E13).
+
+**E12. At most 20 tabs per request for Chrome's built-in model** (`maxTabs` in `TL.buildPrompt`; 40 for every other provider, E5). The rest wait for the next sort, and the status line says how many, as before.
+*Why:* Gemini Nano's context is a few thousand tokens, and the schema given as `responseConstraint` counts as input too. 20 tabs with snippets, the groups and 20 past choices come to roughly 5,000 tokens.
+*Trade-off:* an estimate, not a measurement. *Revisit when:* a real run's `inputUsage` (in the debug log) shows room to spare, or a *Too many tabs* error shows there isn't.
+
+**E13. Settings lists the past choices, newest first, and × forgets one** (`choices` and `forgetChoice` worker messages, `TL.removeFeedback` in `prompt.js`). Each line shows the title, the site, what was done and the group. × removes the first stored event with the same time, title, action and group; the saved reply needs no clearing, because the number of choices is in its key (B6), so the next sort asks again.
+*Why:* learning is what sets TabLens AI apart from the browsers' tab AI, and it was invisible: Settings only showed a count and a button that deletes everything (E11).
+*Trade-off:* left out: a hint on each suggestion saying a past choice shaped it, because the model doesn't say which choice it followed. Editing a choice isn't possible; forget it and choose again.
 
 ## F. Privacy
 
@@ -183,6 +204,7 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **F2. The Settings privacy note now says what a connected model receives.** *"With no model connected, nothing leaves [the browser]. A connected model gets tab titles, addresses and short snippets, never the full page."*
 *Why:* the TabLens line "never sends anything over the network" stops being true once a model is connected.
+*Changed in v0.2.2:* the note also says nothing leaves with Chrome's built-in model (F6).
 
 **F3. Feedback stays on this device.** The events (E7) are in `chrome.storage.local` and are not synced. The only time they leave the browser is inside a prompt (E8), to the provider the user picked. They hold titles and domains of tabs the person sorted, and group names. Tabs in incognito windows are never recorded.
 *Why:* the same rule as for tab data in general (CLAUDE.md). The person can delete them in Settings (E11). *Trade-off:* those titles go to the model again on each request; with no model connected they are still recorded (the next connected model sees them).
@@ -193,6 +215,10 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 **F5. Debug mode keeps a log of every model call on this device, and only while it's on** (Settings → Model → *Debug mode: log every model call*, v0.2.1). Each request is logged as sent: system prompt and messages, so tab titles, addresses and snippets. Each entry also has the raw reply, the parser's fixes (D6), the parsed JSON, the check errors (D7), the checked reply, provider, model, timings and tokens. Provider failures are logged too. The log is the newest 50 calls in `chrome.storage.local` (`debugLog`), and each call is also printed with `console.debug` in the worker. Turning debug mode off deletes the log. API keys are never in it, because they are never part of a request record. The call records are stripped from the result before it's cached or sent to the popup.
 *Why:* the user asked to see every call and every parsed JSON. CLAUDE.md's "never log page text" rule gets this one exception: it is opt-in, local, holds only what was already sent to the provider, and is deleted when switched off.
 *Trade-off:* while it's on, titles of sorted tabs sit in local storage a second time, beside the past choices (F3). The Settings checks (listing models) aren't logged, only sorts.
+
+**F6. Chrome's built-in model keeps tab data on this computer.** Settings' privacy note now reads: *"With no model connected, or with Chrome's built-in model, nothing leaves it."* Chrome runs Gemini Nano on the device; the extension sends no request over the network for it.
+*Why:* it is the provider's main promise, so Settings should say it.
+*Trade-off:* that promise rests on Chrome's documentation of the Prompt API; the extension can't check where Chrome runs the model.
 
 ## H. UI
 
@@ -224,3 +250,5 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **H9. The debug log has its own page** (`popup/debug.html`), opened from **Open log** next to the Debug mode switch. It lists calls newest first. Each call is one collapsed row: time, provider and model, attempt, seconds, tokens, and *valid, N suggestions*, *N errors* or *provider error*, plus *fixed* when the parser skipped text. Expanding a row shows the check errors, parser fixes, raw reply, parsed JSON, checked reply, system prompt and every message. It updates live as calls come in, and has **Copy as JSON** and **Clear**. Everything on it comes from web pages or a model, so it is only ever set as text, never as HTML.
 
+**H10. The past-choices list (E13) is folded away under the count, as *Show past choices*.** A short note above it says the 20 newest go with each request. The list scrolls inside 220 px. After ×, focus moves to the row that took its place, or to **Forget my past choices** when none is left.
+*Why:* up to 200 lines would push the rest of Settings far down; most people look only now and then.

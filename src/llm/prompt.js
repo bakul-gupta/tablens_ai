@@ -7,6 +7,7 @@
 //   pages:  { [url]: { meta, headings } } from the page index; page body text is never read
 //   hints:  { [tabId]: group name } the keyword engine's best guess
 //   feedback: feedback events, oldest first (TL.feedbackEvent); the newest 20 go in as past choices
+//   maxTabs: optional, fewer than 40 for a model with a small context (Chrome's built-in one)
 //   → tabIds and groups (names) are what TL.askModel checks the reply against; sent: the tabs sent;
 //     left: loose tabs not sent because of the cap.
 (function (g) {
@@ -77,10 +78,15 @@
     return { at: at || Date.now(), title: clean(title, TITLE_MAX), domain, action, group: clean(group, 40) };
   }
   const addFeedback = (list, events) => list.concat(events).slice(-FEEDBACK_KEEP);
+  // Drops the first stored event equal to ev (the one a person chose to forget in Settings).
+  function removeFeedback(list, ev) {
+    const i = list.findIndex((e) => e.at === ev.at && e.title === ev.title && e.action === ev.action && e.group === ev.group);
+    return i < 0 ? list : list.slice(0, i).concat(list.slice(i + 1));
+  }
 
-  function buildPrompt({ tabs, groups, pages, hints, feedback }) {
+  function buildPrompt({ tabs, groups, pages, hints, feedback, maxTabs }) {
     const eligible = tabs.filter((t) => !t.pinned && !t.incognito);
-    const sent = eligible.slice().sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0)).slice(0, MAX_TABS);
+    const sent = eligible.slice().sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0)).slice(0, maxTabs || MAX_TABS);
     const tabLines = sent.map((t) => {
       const o = { id: t.id, title: clean(t.title, TITLE_MAX), address: address(t.url) };
       const sn = snippet(pages && pages[t.url], t.title);
@@ -115,4 +121,5 @@
   TL.buildPrompt = buildPrompt;
   TL.feedbackEvent = feedbackEvent;
   TL.addFeedback = addFeedback;
+  TL.removeFeedback = removeFeedback;
 })(globalThis);

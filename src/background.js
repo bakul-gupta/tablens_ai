@@ -531,7 +531,9 @@ async function sortWindow(windowId, force, post) {
   let prompt = { sent: [], left: 0, tabIds: [] };
   let result = { ok: true, reply: { assignments: [], new_groups: [] }, attempts: 0, ms: 0 };
   try {
-    prompt = TL.buildPrompt(await promptInput(windowId, tabs, loose, open, feedback));
+    // Gemini Nano's context is small: 20 tabs keep the prompt, schema and reply inside it.
+    const maxTabs = llm.provider === "chrome" ? 20 : undefined;
+    prompt = TL.buildPrompt(Object.assign(await promptInput(windowId, tabs, loose, open, feedback), { maxTabs }));
     if (prompt.tabIds.length) {
       result = await TL.askModel(llm, Object.assign({}, prompt, { signal: job.ctl.signal }), (text, attempt) => {
         const m = { type: "text", text, attempt };
@@ -953,6 +955,15 @@ function forgetChoices() {
   });
 }
 
+// One choice, forgotten from Settings. The saved reply's key holds the number of choices (B6), so the next sort asks again.
+function forgetChoice(ev) {
+  return profileQueue(async () => {
+    const { feedback = [] } = await chrome.storage.local.get("feedback");
+    await chrome.storage.local.set({ feedback: TL.removeFeedback(feedback, ev) });
+    return { ok: true };
+  });
+}
+
 async function listProfiles() {
   const { profiles = [] } = await chrome.storage.local.get("profiles");
   return profiles
@@ -1041,6 +1052,8 @@ const handlers = {
   "find-step-tab": (m, sender) => (sender.tab ? stepTab(sender.tab.id, m.dir) : { ok: false }),
   stats: async () => ({ indexed: await TL.store.count(), choices: ((await chrome.storage.local.get("feedback")).feedback || []).length }),
   forgetChoices: () => forgetChoices(),
+  choices: async () => ((await chrome.storage.local.get("feedback")).feedback || []).slice().reverse(), // newest first
+  forgetChoice: (m) => forgetChoice(m.event),
   clearIndex: async () => { await TL.store.clear(); return { ok: true }; },
   suggest: (m) => getSuggestions(m),
   acceptSuggestions: (m) => acceptSuggestions(m),

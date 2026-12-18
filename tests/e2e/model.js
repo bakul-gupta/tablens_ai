@@ -77,6 +77,14 @@ const REAL = process.env.REAL_NETWORK === "1";
     await popup.waitForFunction(() => /OLLAMA_ORIGINS|reach/.test(document.querySelector("#m-state").textContent), null, { timeout: 15000 });
     check("Ollama 403 explains OLLAMA_ORIGINS", /OLLAMA_ORIGINS/.test(await popup.textContent("#m-state")));
 
+    // Chrome's built-in model: no key, no address, no model menu. Chrome for Testing has no model, so the check explains.
+    await popup.selectOption("#m-provider", "chrome");
+    check("Built into Chrome hides key, address and model menu", (await popup.isHidden("#m-keyrow")) && (await popup.isHidden("#m-urlrow")) && (await popup.isHidden("#m-modelrow")) && (await popup.isVisible("#m-check")));
+    await popup.click("#m-check");
+    await popup.waitForFunction(() => /built-in model|Connected/.test(document.querySelector("#m-state").textContent) && !/Checking/.test(document.querySelector("#m-state").textContent), null, { timeout: 15000 });
+    const bState = await popup.textContent("#m-state");
+    check("Built into Chrome: the check answers in plain words", /Connected ✓ Chrome's built-in model|doesn't offer a built-in model|can't run Chrome's built-in model/.test(bState), bState);
+
     // Disconnect
     await popup.selectOption("#m-provider", "gemini");
     await popup.click("#m-disconnect");
