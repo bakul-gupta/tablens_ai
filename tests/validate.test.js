@@ -57,10 +57,35 @@ test("a JSON code fence from a local model is accepted", () => {
   assert.strictEqual(check("```json\n" + J({ assignments: [], new_groups: [] }) + "\n```").ok, true);
 });
 
+test("JSON is found inside a fence or a sentence, and the skipped text is reported", () => {
+  const body = J({ assignments: [{ tab: 11, group: "Work", reason: "uses {braces} and \"quotes\"" }], new_groups: [] });
+  const v = check("Sure! Here is the sorting:\n```json\n" + body + "\n```\nLet me know if you need more.");
+  assert.strictEqual(v.ok, true, JSON.stringify(v.errors));
+  assert.deepStrictEqual(v.fixes, ["took the JSON out of a code fence"]);
+  assert.strictEqual(v.reply.assignments[0].reason, 'uses {braces} and "quotes"');
+  const w = check("Here you go: " + body + " Done.");
+  assert.strictEqual(w.ok, true);
+  assert.deepStrictEqual(w.fixes, ["skipped 12 characters before the JSON", "skipped 5 characters after the JSON"]);
+  assert.strictEqual(w.data.assignments[0].tab, 11, "the parsed JSON is kept for the debug log");
+  assert.deepStrictEqual(check(body).fixes, [], "a clean reply needs no fixes");
+});
+
+test("a fence without JSON inside, or an unclosed fence, still finds the object", () => {
+  const body = J({ assignments: [], new_groups: [] });
+  assert.strictEqual(check("```\nnothing here\n``` " + body).ok, true);
+  assert.strictEqual(check("```json\n" + body).ok, true, "closing fence missing");
+});
+
+test("a parse error says the line, the column and what is near it", () => {
+  const e = firstError('{\n  "assignments": [],\n  "new_groups": [] ,, \n}');
+  assert.match(e, /^The reply is not valid JSON at line 3, column \d+ \(.+\), near: .*"new_groups": \[\] ,,/);
+});
+
 // ---------- failures
 test("not JSON, wrong top-level shape, cut off", () => {
-  assert.match(firstError('{"assignments": ['), /not valid JSON/);
-  assert.match(firstError("[]"), /must be a JSON object/);
+  assert.match(firstError('{"assignments": ['), /never closes/);
+  assert.match(firstError("[]"), /no JSON object/);
+  assert.match(firstError(""), /empty/);
   assert.match(firstError({ assignments: {} , new_groups: [] }), /assignments must be an array/);
   assert.match(firstError({ assignments: [] }), /new_groups must be an array/);
   const cut = check({ assignments: [], new_groups: [] }, "max_tokens");
@@ -97,6 +122,29 @@ const BAD = J({ assignments: [{ tab: 99, group: "Goa trip", reason: "" }], new_g
 const REQ = { system: "Sort tabs.", user: "Tabs: …", tabIds: CTX.tabIds, groups: CTX.groups };
 const fakeLlm = (cfg) => ({ provider: "fake", fake: cfg });
 
+test("every attempt is recorded for the debug log", async () => {
+  const cfg = { replies: ["Here:\n```json\n" + BAD + "\n```", GOOD], calls: [] };
+  const r = plain(await TL.askModel(fakeLlm(cfg), REQ, () => {}));
+  assert.strictEqual(r.calls.length, 2);
+  const [a, b] = r.calls;
+  assert.deepStrictEqual([a.attempt, b.attempt], [1, 2]);
+  assert.strictEqual(a.system, "Sort tabs.");
+  assert.deepStrictEqual(a.messages.map((m) => m.role), ["user"], "what was sent at that moment, not later turns");
+  assert.deepStrictEqual(b.messages.map((m) => m.role), ["user", "assistant", "user"]);
+  assert.match(a.raw, /^Here:\n```json/);
+  assert.deepStrictEqual(a.fixes, ["took the JSON out of a code fence"]);
+  assert.strictEqual(a.json.assignments[0].tab, 99);
+  assert.match(a.errors[0], /tab 99/);
+  assert.strictEqual(a.reply, null);
+  assert.deepStrictEqual(b.errors, []);
+  assert.strictEqual(b.reply.assignments[0].tab, 12);
+  assert.strictEqual(a.provider, "fake");
+  const failed = plain(await TL.askModel(fakeLlm({ chunks: ["{"], fail: { status: 401 } }), REQ, () => {}));
+  assert.strictEqual(failed.calls.length, 1);
+  assert.ok(failed.calls[0].error, "a provider failure is recorded too");
+  assert.strictEqual(failed.calls[0].raw, "{");
+});
+
 test("valid first time: one request", async () => {
   const cfg = { replies: [GOOD], calls: [] };
   const seen = [];
@@ -131,7 +179,7 @@ test("invalid twice: fails with the reason, no third request", async () => {
   assert.strictEqual(r.attempts, 2);
   assert.strictEqual(cfg.calls.length, 2);
   assert.match(r.error, /didn't match the format twice \(assignments\[0\]\.tab 99/);
-  assert.match(r.firstErrors[0], /not valid JSON/);
+  assert.match(r.firstErrors[0], /no JSON object/);
 });
 
 test("an empty first reply still gives the model something to see", async () => {

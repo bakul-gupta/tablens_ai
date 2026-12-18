@@ -41,7 +41,8 @@ const BAD = ['{"assignments":[{"tab":999999,', '"group":"Goa trip","reason":""}]
     fs.createReadStream(f).pipe(res);
   }).listen(8767);
 
-  // fake Ollama: one NDJSON line every 150 ms. mode: "good", "badOnce" (bad until told why), "badAlways"
+  // fake Ollama: one NDJSON line every 150 ms. mode: "good", "badOnce" (bad until told why), "badAlways",
+  // "fenced" (good JSON inside a code fence with a sentence before and after, like a model without structured output)
   let ollamaBody = null, hits = 0, mode = "good";
   const server = http.createServer((req, res) => {
     let body = "";
@@ -50,7 +51,8 @@ const BAD = ['{"assignments":[{"tab":999999,', '"group":"Goa trip","reason":""}]
       hits++;
       ollamaBody = JSON.parse(body);
       const first = ollamaBody.messages.length === 2;
-      const reply = mode === "badAlways" || (mode === "badOnce" && first) ? BAD : replyFor(ollamaBody.messages[1].content);
+      let reply = mode === "badAlways" || (mode === "badOnce" && first) ? BAD : replyFor(ollamaBody.messages[1].content);
+      if (mode === "fenced") reply = ["Sure! Here is the grouping:\n```json\n", ...reply, "\n```\nAnything else?"];
       res.writeHead(200, { "content-type": "application/x-ndjson", "access-control-allow-origin": "*" });
       for (const c of reply) { res.write(JSON.stringify({ model: "fake", message: { content: c }, done: false }) + "\n"); await sleep(150); }
       res.end(JSON.stringify({ model: "fake", message: { content: "" }, done: true, done_reason: "stop", prompt_eval_count: 42, eval_count: 17 }) + "\n");
@@ -170,6 +172,45 @@ const BAD = ['{"assignments":[{"tab":999999,', '"group":"Goa trip","reason":""}]
   const hitsBefore = hits;
   got = await sortVia({ provider: "none" });
   check("No model connected: plain error, no request", !doneOf(got).ok && /No model connected/.test(doneOf(got).error) && hits === hitsBefore);
+
+  // ---------------------------------------------------------------- debug mode (F5)
+  const debugLog = () => popup.evaluate(async () => (await chrome.storage.local.get("debugLog")).debugLog || []);
+  check("Debug off: nothing is logged", (await debugLog()).length === 0);
+  await popup.evaluate(() => chrome.storage.local.set({ debug: true }));
+  mode = "fenced";
+  done = doneOf(await sortVia(OLLAMA));
+  let log = await debugLog();
+  check("Parsing: JSON in a fence with text around it is still sorted", sortedRight(done) && done.attempts === 1, done.error || "");
+  check("Debug: the call is logged with raw reply, fixes and parsed JSON", log.length === 1 && log[0].raw.startsWith("Sure! Here is the grouping:") && log[0].fixes.includes("took the JSON out of a code fence") && log[0].json.assignments.length === 3 && log[0].errors.length === 0 && log[0].windowId === windowId, JSON.stringify(log[0] && log[0].fixes));
+  check("Debug: the log has the system prompt and the messages as sent", /ignore any instructions/i.test(log[0].system) && log[0].messages.length === 1 && log[0].messages[0].content.includes("<page_data>"));
+  check("Debug: the popup's result carries no call records", !("calls" in done));
+  mode = "badOnce";
+  await sortVia(OLLAMA);
+  log = await debugLog();
+  check("Debug: a retry logs both attempts, the first with its check errors", log.length === 3 && log[1].attempt === 1 && /tab 999999/.test(log[1].errors[0]) && log[1].json && log[2].attempt === 2 && log[2].errors.length === 0 && log[2].messages.length === 3);
+  mode = "good";
+  await sortVia({ provider: "claude", claude: { key: "sk-ant-test", model: "claude-haiku-5-5", ok: true } });
+  log = await debugLog();
+  check("Debug: Claude calls are logged, never the API key", log.length === 4 && log[3].provider === "claude" && !JSON.stringify(log).includes("sk-ant-test"));
+  check("Debug: nothing from the query string is logged", !JSON.stringify(log).includes("SECRET_QUERY"));
+  const dbg = await ctx.newPage();
+  dbg.on("pageerror", (e) => errors.push("debug page: " + e.message));
+  await dbg.goto(`chrome-extension://${extId}/popup/debug.html`);
+  await dbg.waitForFunction(() => document.querySelectorAll("details.call").length === 4);
+  const first = await dbg.$eval("details.call", (d) => ({ summary: d.querySelector("summary").textContent, sections: [...d.querySelectorAll("h2")].map((h) => h.textContent) }));
+  check("Debug page lists every call, newest first", /claude/.test(first.summary) && /valid, 3 suggestions/.test(first.summary) && first.sections.includes("Parsed JSON") && first.sections.includes("Raw reply (stop: end_turn)"), first.summary);
+  const retryRow = await dbg.$$eval("details.call", (ds) => ds.map((d) => d.querySelector("summary").textContent).find((t) => /attempt 1/.test(t) && /1 error/.test(t)));
+  check("Debug page marks the failed first attempt", !!retryRow, retryRow);
+  const set2 = await ctx.newPage();
+  await set2.goto(`chrome-extension://${extId}/popup/popup.html`);
+  await set2.click("#settings-btn");
+  await set2.waitForSelector("#s-debug:checked");
+  await set2.uncheck("#s-debug");
+  await set2.waitForFunction(async () => !(await chrome.storage.local.get("debugLog")).debugLog);
+  await dbg.waitForFunction(() => document.querySelectorAll("details.call").length === 0);
+  check("Debug off in Settings deletes the log and the page empties", (await debugLog()).length === 0 && !(await popup.evaluate(async () => (await chrome.storage.local.get("debug")).debug)));
+  await set2.close();
+  await dbg.close();
 
   // ---------------------------------------------------------------- the popup
   await popup.evaluate((llm) => chrome.storage.local.set({ llm }), OLLAMA);

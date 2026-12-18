@@ -823,6 +823,9 @@
   async function openSettings() {
     show("settings");
     $("s-back").focus();
+    const { debug } = await chrome.storage.local.get("debug");
+    $("s-debug").checked = !!debug;
+    $("s-debug-open").hidden = !debug;
     const s = await send({ type: "stats" });
     $("s-stats").textContent = s ? "Text saved for " + plural(s.indexed, "page") : "";
     $("s-choices").textContent = s ? plural(s.choices, "past choice") + " remembered" : "";
@@ -951,6 +954,13 @@
     $("s-stats").textContent = "Cleared. Pages are read again as you browse.";
   });
 
+  $("s-debug").addEventListener("change", async (e) => {
+    $("s-debug-open").hidden = !e.target.checked;
+    if (e.target.checked) await chrome.storage.local.set({ debug: true });
+    else { await chrome.storage.local.set({ debug: false }); await chrome.storage.local.remove("debugLog"); } // off means forget (F5)
+    status(e.target.checked ? "Debug mode on: every model call is logged on this device." : "Debug mode off. The log is deleted.");
+  });
+  $("s-debug-open").addEventListener("click", () => chrome.tabs.create({ url: chrome.runtime.getURL("popup/debug.html") }));
   $("s-forget-choices").addEventListener("click", async () => {
     await send({ type: "forgetChoices" });
     $("s-choices").textContent = "Forgotten. The next sort starts fresh.";

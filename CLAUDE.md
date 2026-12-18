@@ -21,7 +21,7 @@ Any choice made while building (a behaviour, a threshold, a prompt, a schema fie
 
 - **Prompts and schemas are code.** They live in `src/llm/`, get unit tests, and any change to them is a decision entry.
 - **Never call a paid provider (Claude, Gemini) with a real key without asking the user.** Tests fake their answers.
-- **Privacy:** only the provider the user picked ever receives tab data, and only title, domain and a short snippet. Never log API keys or page text. Keys stay in `chrome.storage.local`.
+- **Privacy:** only the provider the user picked ever receives tab data, and only title, domain and a short snippet. Never log API keys or page text, except in the opt-in debug log (decision F5), which keeps only what was sent to the provider and is deleted when debug mode is turned off. Keys stay in `chrome.storage.local`.
 - **No network calls in unit tests.** Use the fake provider.
 
 ## Also keep in step

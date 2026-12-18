@@ -1,6 +1,6 @@
 # TabLens AI: plan
 
-**Status:** shipped v0.2.0 (18 Dec 2026). M1–M5 and M7 done; M6 (benchmark) dropped (A8). Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
+**Status:** shipped v0.2.1 (18 Dec 2026): v0.2.0 plus better JSON parsing and a debug mode (below). M1–M5 and M7 done; M6 (benchmark) dropped (A8). Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
 
 ## 1. Problem
 
@@ -206,6 +206,12 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 - **Docs:** `docs/usage.md` rewritten for everything a user can see or do; README updated; screenshots in `docs/screens/` (`settings-model.png`, `popup-suggestions.png`). Version 0.2.0 in the manifest, `package.json` and the decision log.
 - **Tests:** `tests/e2e/stream.js` gains 3 checks for forgetting choices (54 checks). No real model was asked in M7; all replies were faked.
 - **Not done:** the benchmark (M6, dropped), so the default models have no measured comparison; batches of 40 tabs (E5); deleting a single past choice.
+
+### Added in v0.2.1
+
+- **Better JSON parsing** (D6, D7): the reply's JSON object is found inside code fences and surrounding sentences, with braces in strings handled; syntax errors give line, column and nearby text. Fewer retries for local models without structured output.
+- **Debug mode** (F5, H9): a Settings switch logs every model call (request as sent, raw reply, parser fixes, parsed JSON, check errors, timings, tokens) on this device; **Open log** shows them on a debug page. Turning it off deletes the log.
+- **Tests:** `tests/validate.test.js` 19 (4 new: extraction, unclosed fence, error position, per-attempt records); `tests/e2e/stream.js` 65 (11 new: a fenced reply with text around it sorts first time; the log's contents, retry attempts, no API key or query string; the debug page; switching off deletes the log).
 
 ## 9. Name
 

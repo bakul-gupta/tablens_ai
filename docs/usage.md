@@ -1,6 +1,6 @@
 # Using TabLens AI
 
-*v0.2.0. With no model connected, TabLens AI groups by keywords, as TabLens did. Connect one and it also asks the model every time you open it.*
+*v0.2.1. With no model connected, TabLens AI groups by keywords, as TabLens did. Connect one and it also asks the model every time you open it.*
 
 ## Install
 
@@ -102,6 +102,20 @@ These work with or without a model.
 
 Change them at `chrome://extensions/shortcuts`.
 
+## Debug mode
+
+To see exactly what TabLens AI sends and gets back, open Settings and tick **Debug mode: log every model call** in the Model section. From then on every model request is logged in this browser:
+
+- the system prompt and messages as sent (so your tab titles, addresses and snippets),
+- the raw reply,
+- what the parser fixed (for example *took the JSON out of a code fence*),
+- the parsed JSON, the check errors that were sent back to the model, and the checked reply,
+- provider, model, time and tokens.
+
+Click **Open log** to see them, newest first; each row expands. The page updates while you sort, and has **Copy as JSON** and **Clear**. The worker also prints each call with `console.debug` (in `chrome://extensions`, TabLens AI, *service worker*).
+
+The log keeps the newest 50 calls, never holds your API key, and never leaves the browser. **Unticking Debug mode deletes it.**
+
 ## Troubleshooting
 
 | What you see | What to do |
@@ -111,4 +125,5 @@ Change them at `chrome://extensions/shortcuts`.
 | Ollama is slow the first time | A cold model can take half a minute to load; requests to Ollama wait up to 60 s, the others 20 s. |
 | Suggestions look stale | Click **Sort again**. Editing a group's rules or a page finishing indexing doesn't ask again on its own. |
 | A model's group is wrong again and again | Press **×** or move the tab yourself a few times; those choices go with the next request. |
+| A model keeps failing the format check | Turn on **Debug mode** and open the log: the raw reply and the exact check errors show what went wrong. |
 | Tabs missing from the suggestions | Pinned tabs, incognito tabs, and (past 40) the least recently used ones are left out. |

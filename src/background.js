@@ -546,12 +546,24 @@ async function sortWindow(windowId, force, post) {
     result = { ok: false, error: "Couldn't read the tabs (" + ((e && e.message) || e) + ")." };
   }
   if (sorting.get(windowId) === job) sorting.delete(windowId);
+  await logCalls(windowId, result.calls || []);
+  delete result.calls; // full prompts stay out of the cache and the popup
   result.model = result.model || cfg.model;
   result.left = prompt.left;
   result.tabs = prompt.sent.map((t) => ({ tabId: t.id, title: t.title, url: t.url }));
   result.groups = open.map((g) => ({ groupId: g.id, name: g.title.trim(), color: g.color }));
   if (result.ok) await chrome.storage.session.set({ [cacheKey]: { key, result } }); // failures aren't cached: the next open tries again
   emit({ type: "done", result });
+}
+
+// Debug mode (F5): while it's on, every model request is kept as sent, with its raw reply and what the parser
+// made of it. On this device only; turning debug mode off deletes the log. Never holds the API key.
+const DEBUG_MAX = 50;
+async function logCalls(windowId, calls) {
+  if (!calls.length || !(await chrome.storage.local.get("debug")).debug) return;
+  calls.forEach((c) => console.debug("TabLens AI model call", c));
+  const { debugLog = [] } = await chrome.storage.local.get("debugLog");
+  await chrome.storage.local.set({ debugLog: debugLog.concat(calls.map((c) => Object.assign({ windowId }, c))).slice(-DEBUG_MAX) });
 }
 
 // What the prompt needs beyond the tabs: each group's rules, typical words and example tabs (from its keyword

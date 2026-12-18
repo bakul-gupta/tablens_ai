@@ -1,4 +1,4 @@
-# TabLens AI: decision log (v0.2.0)
+# TabLens AI: decision log (v0.2.1)
 
 Every decision taken while building, with the reason and the trade-off.
 Format: **Decision**, then *why*, then *trade-off / revisit when*.
@@ -121,7 +121,7 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 **D2. Every reply is checked in code (`TL.validateReply`), even when the provider promised the schema:** parse, then shape, then content. Content means every `tab` was offered and appears once, and every `group` exists or is in `new_groups`. Group names are matched ignoring case and extra spaces, and take the existing spelling. At most 8 errors are listed.
 *Why:* Ollama builds without structured output (C14), and models that slip, must never group the wrong tab.
 
-**D3. Strict where a mistake would move the wrong tab; lenient where it's cosmetic.** These fail the check: an unknown or repeated tab, an unknown group, a bad colour, a group name that's empty or over 40 characters, a new group listed twice, not JSON, or a cut-off reply. These are fixed quietly instead: a reason over 80 characters is shortened with "…"; a "new" group that already exists is treated as the existing one; a new group nothing goes into is dropped; a JSON code fence around the reply is accepted.
+**D3. Strict where a mistake would move the wrong tab; lenient where it's cosmetic.** These fail the check: an unknown or repeated tab, an unknown group, a bad colour, a group name that's empty or over 40 characters, a new group listed twice, not JSON, or a cut-off reply. These are fixed quietly instead: a reason over 80 characters is shortened with "…"; a "new" group that already exists is treated as the existing one; a new group nothing goes into is dropped; a JSON code fence around the reply is accepted (widened in v0.2.1 to any text around the JSON: D6).
 *Why:* a retry costs a second request and a few seconds; it's only worth it when the reply would do the wrong thing.
 *Changed in v0.1.0:* `idea.md` §4 counted every length as a failure.
 
@@ -129,6 +129,13 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 *Why:* the model fixes most slips once it's told exactly what was wrong. A second failure means it won't, so the popup falls back to keywords (M4).
 
 **D5. A reply cut off by the token limit (`max_tokens`, `MAX_TOKENS`, `length`) counts as a failed check.** The error tells the model to keep reasons short.
+
+**D6. The parser finds the JSON object inside the reply instead of expecting the reply to be only JSON** (`TL.extractJson`, v0.2.1). It takes the content of a code fence when the fence holds an object, then the first `{` up to its matching `}`, counting braces outside strings only (escaped quotes included). Text skipped before or after is reported as a fix, not an error. A reply with no object, or one that never closes, fails the check with that exact reason.
+*Why:* models without enforced structured output (C14) often answer *"Sure! Here is the grouping: ```json … ``` Anything else?"*. The v0.2.0 parser only stripped a fence at the very start and end, so any sentence around it cost a retry.
+*Replaces:* the fence handling noted in D3 ("a JSON code fence around the reply is accepted"), which this covers.
+
+**D7. A JSON syntax error names the line, the column and the text around it** (for example *"not valid JSON at line 3, column 21 (Unexpected token ','), near: "new_groups": [] ,,"*).
+*Why:* that line is what the retry sends back to the model (D4), and what the debug log shows (F5); "Unexpected token" alone doesn't tell the model where it went wrong.
 
 ## E. Prompt and learning
 
@@ -183,6 +190,10 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 **F4. Page text from incognito tabs is never saved to the index.** The extractor skips incognito tabs, so nothing from them reaches IndexedDB, which lives on disk.
 *Why:* Chrome runs the extension in incognito only if the user allows it, and then shares its storage with normal windows; incognito pages must leave no trace. Find still searches open incognito tabs live, and they are never sent to a model (E2) or recorded as choices (F3).
 
+**F5. Debug mode keeps a log of every model call on this device, and only while it's on** (Settings → Model → *Debug mode: log every model call*, v0.2.1). Each request is logged as sent: system prompt and messages, so tab titles, addresses and snippets. Each entry also has the raw reply, the parser's fixes (D6), the parsed JSON, the check errors (D7), the checked reply, provider, model, timings and tokens. Provider failures are logged too. The log is the newest 50 calls in `chrome.storage.local` (`debugLog`), and each call is also printed with `console.debug` in the worker. Turning debug mode off deletes the log. API keys are never in it, because they are never part of a request record. The call records are stripped from the result before it's cached or sent to the popup.
+*Why:* the user asked to see every call and every parsed JSON. CLAUDE.md's "never log page text" rule gets this one exception: it is opt-in, local, holds only what was already sent to the provider, and is deleted when switched off.
+*Trade-off:* while it's on, titles of sorted tabs sit in local storage a second time, beside the past choices (F3). The Settings checks (listing models) aren't logged, only sorts.
+
 ## H. UI
 
 **H1. The model runs every time the popup opens; a reply is reused while nothing has changed.**
@@ -210,3 +221,6 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **H8. The sort starts once the keyword suggestions have loaded, and again when leaving Settings after connecting a model.** With no model connected (provider "keywords only", or not checked), the popup opens no port and the panel stays hidden.
 *Why:* rows are only shown for tabs the Unsorted list knows are loose; the keyword list loads in well under the model's first token.
+
+**H9. The debug log has its own page** (`popup/debug.html`), opened from **Open log** next to the Debug mode switch. It lists calls newest first. Each call is one collapsed row: time, provider and model, attempt, seconds, tokens, and *valid, N suggestions*, *N errors* or *provider error*, plus *fixed* when the parser skipped text. Expanding a row shows the check errors, parser fixes, raw reply, parsed JSON, checked reply, system prompt and every message. It updates live as calls come in, and has **Copy as JSON** and **Clear**. Everything on it comes from web pages or a model, so it is only ever set as text, never as HTML.
+
