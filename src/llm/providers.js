@@ -11,6 +11,7 @@
   const TL = (g.TL = g.TL || {});
 
   const TIMEOUT_MS = 20000;
+  const OLLAMA_TIMEOUT_MS = 60000; // a local model loading cold took 26 s on an M-series Mac
   const MAX_TOKENS = 4096;
   // Server-side refusal fallback exists for these; Haiku 5.5 has none.
   const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-sonnet-5-5"]);
@@ -64,18 +65,22 @@
   }
 
   async function ollama(cfg, req, emit, _sdk, fetchFn) {
-    const r = await fetchFn(cfg.url.replace(/\/+$/, "") + "/api/chat", {
+    const send = (format, system) => fetchFn(cfg.url.replace(/\/+$/, "") + "/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model: cfg.model,
         stream: true,
-        format: req.schema,
+        format,
         options: { num_predict: req.maxTokens || MAX_TOKENS },
-        messages: [{ role: "system", content: req.system }].concat(req.messages),
+        messages: [{ role: "system", content: system }].concat(req.messages),
       }),
       signal: req.signal,
     });
+    let r = await send(req.schema, req.system);
+    // Some Ollama builds lack structured output and answer 501: ask again with the schema in the
+    // instructions instead. The reply is still checked (validate.js), so nothing unchecked gets through.
+    if (r.status === 501 && req.schema) r = await send(undefined, req.system + "\n\nReply with JSON only, matching this JSON schema:\n" + JSON.stringify(req.schema));
     if (!r.ok) throw { status: r.status };
     const reader = r.body.getReader();
     const dec = new TextDecoder();
@@ -100,9 +105,12 @@
     return { model: end.model || cfg.model, stop: end.done_reason, usage: { input: end.prompt_eval_count || 0, output: end.eval_count || 0 } };
   }
 
-  // For tests and the e2e run: replays cfg.chunks, or fails with cfg.fail.
+  // For tests: replays cfg.chunks (or the next of cfg.replies, one per call), or fails with cfg.fail.
+  // Records each request's messages in cfg.calls when given.
   async function fake(cfg, req, emit) {
-    for (const c of cfg.chunks || []) {
+    if (cfg.calls) cfg.calls.push(req.messages.map((m) => Object.assign({}, m)));
+    const chunks = cfg.replies ? [cfg.replies.shift()] : cfg.chunks || [];
+    for (const c of chunks) {
       if (req.signal && req.signal.aborted) throw req.signal.reason;
       await new Promise((r) => setTimeout(r, cfg.delayMs || 0));
       emit(c);
@@ -128,7 +136,8 @@
 
     // One signal for the caller's cancel and our timeout.
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(new Error("timeout")), (deps && deps.timeoutMs) || TIMEOUT_MS);
+    const limit = (deps && deps.timeoutMs) || (p === "ollama" ? OLLAMA_TIMEOUT_MS : TIMEOUT_MS);
+    const timer = setTimeout(() => ctl.abort(new Error("timeout")), limit);
     if (req.signal) req.signal.addEventListener("abort", () => ctl.abort(req.signal.reason), { once: true });
     try {
       const sdk = (deps && deps.sdk) || g.TLSDK;
@@ -137,20 +146,19 @@
       const r = await RUN[p](cfg, Object.assign({}, req, { signal: ctl.signal }), emit, sdk, fetchFn);
       return Object.assign({ ok: true, text, firstMs, ms: Date.now() - t0 }, r);
     } catch (e) {
-      return { ok: false, error: describe(p, e, ctl.signal), text, ms: Date.now() - t0 };
+      return { ok: false, error: describe(p, e, ctl.signal, limit), text, ms: Date.now() - t0 };
     } finally {
       clearTimeout(timer);
     }
   }
 
-  function describe(p, e, signal) {
+  function describe(p, e, signal, limit) {
     const name = TL.PROVIDERS && TL.PROVIDERS[p] ? TL.PROVIDERS[p].label : "The model";
-    if (signal.aborted) return signal.reason && signal.reason.message === "timeout" ? name + " took longer than " + TIMEOUT_MS / 1000 + " s." : "Stopped.";
+    if (signal.aborted) return signal.reason && signal.reason.message === "timeout" ? name + " took longer than " + Math.round(limit / 1000) + " s." : "Stopped.";
     if (e && e.refused) return name + " declined to sort these tabs.";
     if (e && e.constructor === Object && !e.status && e.message) return e.message; // our own plain-object errors
     return TL.explainProviderError ? TL.explainProviderError(p, e) : String(e && e.message);
   }
 
   TL.streamModel = streamModel;
-  TL.MODEL_TIMEOUT_MS = TIMEOUT_MS;
 })(globalThis);

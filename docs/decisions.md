@@ -42,6 +42,7 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **B3. The service worker makes every model request; the popup talks to it over a port named `llm`.** The popup sends `{ type: "run", req }` and receives `{ type: "text" }` messages as the reply arrives, then `{ type: "done", result }`. `{ type: "stop" }` cancels. If the popup closes, the request still finishes.
 *Why:* the worker outlives the popup, and a port lets text flow as it arrives.
+*Changed in M3:* `done` carries the checked result of `TL.askModel` (D4), and each `text` message says which attempt it belongs to.
 *shortcut:* until M4 the popup supplies the prompt. M4 builds it in the worker from the tabs.
 
 **B4. Only the extension's own pages may open the `llm` port.** The worker checks the sender's id and URL and disconnects anything else.
@@ -92,9 +93,32 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 
 **C12. Ollama requests: `POST /api/chat` with `stream: true`, `format: <schema>` and `num_predict`.** The NDJSON reply is read line by line, including lines split across network chunks. A reply that ends without a `done` line is an error.
 
-**C13. Every request has a 20-second limit and can be cancelled. A failure keeps the text that arrived.**
+**C13. Every request has a 20-second limit (Ollama: 60 s, C15) and can be cancelled. A failure keeps the text that arrived.**
 *Why:* the popup must never hang. The partial text is shown to M3's retry, and helps when debugging.
 *Trade-off:* the SDKs' own retries (on 429 and 5xx) happen inside those 20 seconds.
+
+**C14. If Ollama answers 501 to a request with `format`, the request is sent again without it, with the schema added to the system prompt.**
+*Why:* found on a real install. Ollama 0.40.18 with the MLX engine lacks its structured-output library and answers *501 Not Implemented* whenever `format` is set. The reply is still checked (D2), so nothing unchecked gets through.
+
+**C15. Ollama gets a 60-second limit.**
+*Why:* loading `gemma4:e4b` cold took 26 s on this Mac, so the first sort of the day would always have hit 20 s. Warm, the same model answered in about 9 s.
+
+## D. Schema and validation
+
+**D1. The reply schema: `{ assignments: [{ tab, group, reason }], new_groups: [{ name, color }] }`, in `src/llm/validate.js` (`TL.REPLY_SCHEMA`).** Every object has `additionalProperties: false` and lists all its fields as required. `color` is an enum of Chrome's nine group colours. Fields carry short descriptions the model reads.
+*Why:* only keywords that Claude's, Gemini's and Ollama's structured output all accept. Claude rejects `minLength`, `maxLength` and `minimum`, so lengths are checked in code instead (D2).
+
+**D2. Every reply is checked in code (`TL.validateReply`), even when the provider promised the schema:** parse, then shape, then content. Content means every `tab` was offered and appears once, and every `group` exists or is in `new_groups`. Group names are matched ignoring case and extra spaces, and take the existing spelling. At most 8 errors are listed.
+*Why:* Ollama builds without structured output (C14), and models that slip, must never group the wrong tab.
+
+**D3. Strict where a mistake would move the wrong tab; lenient where it's cosmetic.** These fail the check: an unknown or repeated tab, an unknown group, a bad colour, a group name that's empty or over 40 characters, a new group listed twice, not JSON, or a cut-off reply. These are fixed quietly instead: a reason over 80 characters is shortened with "…"; a "new" group that already exists is treated as the existing one; a new group nothing goes into is dropped; a JSON code fence around the reply is accepted.
+*Why:* a retry costs a second request and a few seconds; it's only worth it when the reply would do the wrong thing.
+*Changed in v0.1.0:* `idea.md` §4 counted every length as a failure.
+
+**D4. One retry, and only for a failed check (`TL.askModel`).** The second request repeats the conversation with the model's own reply and a user turn: *"Your reply failed validation:* (one line per error) *Reply again with valid JSON only, following the schema."* An empty first reply is sent back as "(empty reply)". Provider failures (key, network, timeout, refusal) aren't retried here; the SDKs already retry 429 and 5xx.
+*Why:* the model fixes most slips once it's told exactly what was wrong. A second failure means it won't, so the popup falls back to keywords (M4).
+
+**D5. A reply cut off by the token limit (`max_tokens`, `MAX_TOKENS`, `length`) counts as a failed check.** The error tells the model to keep reasons short.
 
 ## F. Privacy
 

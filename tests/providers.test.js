@@ -144,6 +144,18 @@ test("ollama: 403 explains OLLAMA_ORIGINS; a reply cut off early is an error", a
   assert.strictEqual(r.text, "{");
 });
 
+test("ollama: a build without structured output (501) is asked again with the schema in the instructions", async () => {
+  const bodies = [];
+  const ok = ndjsonFetch([JSON.stringify({ message: { content: "{}" }, done: true, prompt_eval_count: 1, eval_count: 1 }) + "\n"]);
+  const fetch = async (url, init) => { bodies.push(JSON.parse(init.body)); return bodies.length === 1 ? { ok: false, status: 501 } : ok(url, init); };
+  const r = await TL.streamModel(llm("ollama", { url: "http://x", model: "m" }), REQ, () => {}, { fetch });
+  assert.strictEqual(r.ok, true, r.error);
+  assert.strictEqual(bodies.length, 2);
+  assert.deepStrictEqual(bodies[0].format, { type: "object" });
+  assert.strictEqual(bodies[1].format, undefined);
+  assert.match(bodies[1].messages[0].content, /^Sort tabs\.\n\nReply with JSON only, matching this JSON schema:\n\{"type":"object"\}$/);
+});
+
 // ---------- shared behaviour (fake provider)
 test("no provider, or an SDK that isn't built, fail with a plain message", async () => {
   assert.match((await TL.streamModel(TL.llmSettings({}), REQ, () => {})).error, /No model connected/);

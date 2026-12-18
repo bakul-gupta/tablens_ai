@@ -6,7 +6,7 @@ A Chrome extension that groups your tabs with an LLM: Claude (Haiku 5.5 by defau
 
 This is a new product, started from the code of [TabLens](https://github.com/bakul-gupta/tablens) v0.3.2 (MIT). It has its own repo, versions and decision log.
 
-**Status:** v0.1.0. M1 and M2 done: Settings can connect Claude, Gemini or Ollama, and the background can stream a model reply to the popup. Grouping with the model comes in M3–M4. See [docs/idea.md](docs/idea.md).
+**Status:** v0.1.0. M1–M3 done: Settings can connect Claude, Gemini or Ollama; the background streams a model reply to the popup, checks it against the reply schema and retries once if it fails. Grouping in the popup comes in M4. See [docs/idea.md](docs/idea.md).
 
 ## Install (developer mode)
 

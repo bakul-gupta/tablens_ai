@@ -2,7 +2,7 @@
 // Responsibilities: index page text, score tabs for a keyword, create/undo groups,
 // coordinate Find across tabs and reveal matches. Holds no state that matters
 // in memory: anything that must survive the worker sleeping goes to storage.
-importScripts("lib/stem.js", "lib/tokenize.js", "lib/query.js", "lib/bm25f.js", "lib/match.js", "lib/store.js", "lib/suggest.js", "llm/connect.js", "llm/providers.js");
+importScripts("lib/stem.js", "lib/tokenize.js", "lib/query.js", "lib/bm25f.js", "lib/match.js", "lib/store.js", "lib/suggest.js", "llm/connect.js", "llm/providers.js", "llm/validate.js");
 try {
   importScripts("vendor/sdk.js"); // built by `npm run build`; without it Claude and Gemini report that it's missing
 } catch (e) {
@@ -441,10 +441,10 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 // ---------------------------------------------------------------- model (M2)
-// Port "llm": the popup sends { type: "run", req } and gets { type: "text", text } as the reply
-// arrives, then { type: "done", result }. { type: "stop" } cancels. If the popup closes, the
-// request still finishes (M4 caches the result for the next open).
-// shortcut: the popup supplies the prompt (req) until M4 builds it here from the tabs.
+// Port "llm": the popup sends { type: "run", req } and gets { type: "text", text, attempt } as the
+// reply arrives, then { type: "done", result } from TL.askModel (checked, retried once). { type: "stop" }
+// cancels. If the popup closes, the request still finishes (M4 caches the result for the next open).
+// shortcut: the popup supplies the prompt (req: system, user, tabIds, groups) until M4 builds it here from the tabs.
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "llm") return;
   // Only our own pages may spend the user's model credit; content scripts can't.
@@ -459,7 +459,7 @@ chrome.runtime.onConnect.addListener((port) => {
     if (ctl) ctl.abort(new Error("replaced"));
     const mine = (ctl = new AbortController());
     const llm = TL.llmSettings((await chrome.storage.local.get("llm")).llm);
-    const result = await TL.streamModel(llm, Object.assign({}, msg.req, { signal: mine.signal }), (text) => post({ type: "text", text }));
+    const result = await TL.askModel(llm, Object.assign({}, msg.req, { signal: mine.signal }), (text, attempt) => post({ type: "text", text, attempt }));
     if (ctl === mine) ctl = null;
     post({ type: "done", result });
   });

@@ -1,6 +1,6 @@
 # TabLens AI: plan
 
-**Status:** building. M1 and M2 done in v0.1.0 (17 Dec 2026); M3 next. Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
+**Status:** building. M1–M3 done in v0.1.0 (18 Dec 2026); M4 next. Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
 
 ## 1. Problem
 
@@ -84,6 +84,8 @@ If any check fails, the conversation is sent again once, with the model's reply 
 
 A reply that passes but refers to a tab that has since been closed keeps its other assignments. Only the stale entries are dropped, and no retry is made.
 
+*Changed in v0.1.0:* cosmetic slips (a long reason, a "new" group that already exists) are fixed quietly instead of failing (decision D3). Dropping closed tabs happens when suggestions are applied, so it moves to M4. Ollama builds without structured output get the schema in the prompt instead (C14).
+
 ## 5. Prompt and learning
 
 **System prompt** (stays the same between calls, so Claude can cache it): the job, the rules (leave a tab out rather than guess; prefer existing groups; names of at most three words), and the schema.
@@ -142,7 +144,7 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 - [x] **M0 Setup:** new repo, copied only what's needed from TabLens v0.3.2 (§10), wrote this plan.
 - [x] **M1 Rename and settings:** rename everywhere (Find in tabs stays). Model page in Settings with Connect buttons, key check and Ollama model list.
 - [x] **M2 Providers and streaming:** `src/llm/` with Claude, Gemini, Ollama and Fake. esbuild bundle. Worker-to-popup streaming over a port.
-- [ ] **M3 Schema, validation, retry, fallback** (§4), with unit tests on the Fake provider covering: valid, bad JSON, wrong shape, unknown tab, retry succeeds, retry fails.
+- [x] **M3 Schema, validation, retry, fallback** (§4), with unit tests on the Fake provider covering: valid, bad JSON, wrong shape, unknown tab, retry succeeds, retry fails.
 - [ ] **M4 Prompt and popup:** prompt builder (§5), streaming panel turning into chips, new-group chips, status line.
 - [ ] **M5 Learning:** feedback events, the prompt's "past choices" section, tests.
 - [ ] **M6 Benchmark:** task set, `npm run bench`, first `docs/bench.md` table (after the user agrees to the cost).
@@ -164,6 +166,14 @@ A reply that passes but refers to a tab that has since been closed keeps its oth
 - **Tests:** `tests/providers.test.js` (12 unit tests with fake SDKs and streams) and `tests/e2e/stream.js` (15 checks in Chrome). In that test a slow fake Ollama server shows the first text reaching the popup about 750 ms before the reply ends, while Claude and Gemini run through the real SDKs in the worker against faked answers.
 - **Fixed on the way:** an early click on the gear while the popup was loading got undone (H2).
 - **Not yet:** nothing in the popup starts a request. The prompt, validation and suggestion chips are M3–M4.
+
+### What's built (M3, v0.1.0)
+
+- **`src/llm/validate.js`:** `TL.REPLY_SCHEMA`, `TL.validateReply` and `TL.askModel` (ask, check, retry once with the errors) (D1–D5). The worker's `llm` port now returns checked replies.
+- **Ollama fixes from a real run:** a build without structured output answered 501 (C14), and a cold model load took 26 s (C15).
+- **Tests:** `tests/validate.test.js` (15 unit tests: valid, bad JSON, wrong shape, unknown and repeated tabs, unknown group, bad new groups, retry succeeds, retry fails, provider failure not retried). `tests/e2e/stream.js` now also retries a bad first reply through the worker (18 checks).
+- **Real model, once:** the worker sent a 3-tab prompt to local `gemma4:e4b` through Ollama in Chrome. The reply was valid first time, made a new "Travel Planning" group for the Goa flight and hotel, and put the Kubernetes doc in "Work". First text after 6.5 s, done in 8.7 s. Not a benchmark.
+- **Not yet:** the popup doesn't start a request. The prompt, the chips and the keyword fallback in the popup are M4.
 
 ## 9. Name
 

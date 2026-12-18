@@ -11,7 +11,9 @@ const EXT = path.resolve(__dirname, "..", "..", "src");
 const results = [];
 const check = (name, ok, extra) => { results.push([name, ok]); console.log((ok ? "  PASS " : "  FAIL ") + name + (extra ? ": " + extra : "")); };
 const REPLY = ['{"assignments":', '[{"tab":1,', '"group":"Goa trip",', '"reason":"hotel in Goa"}],', '"new_groups":[]}'];
-const REQ = { system: "Sort tabs.", messages: [{ role: "user", content: "1. Taj Exotica Goa" }], schema: { type: "object" } };
+const REQ = { system: "Sort tabs.", user: "1. Taj Exotica Goa", tabIds: [1], groups: ["Goa trip"] };
+const BAD_REPLY = ['{"assignments":[{"tab":7,', '"group":"Goa trip","reason":""}],"new_groups":[]}']; // tab 7 wasn't offered
+const isGoa = (done) => done.ok && done.reply.assignments.length === 1 && done.reply.assignments[0].tab === 1 && done.reply.assignments[0].group === "Goa trip";
 
 (async () => {
   if (!fs.existsSync(path.join(EXT, "vendor", "sdk.js"))) throw new Error("src/vendor/sdk.js missing: run npm run build");
@@ -23,8 +25,10 @@ const REQ = { system: "Sort tabs.", messages: [{ role: "user", content: "1. Taj 
     req.on("data", (c) => (body += c));
     req.on("end", async () => {
       ollamaBody = JSON.parse(body);
+      // "please retry" in the prompt: answer badly the first time, well once the model is told why
+      const reply = ollamaBody.messages[1].content.includes("please retry") && ollamaBody.messages.length === 2 ? BAD_REPLY : REPLY;
       res.writeHead(200, { "content-type": "application/x-ndjson", "access-control-allow-origin": "*" });
-      for (const c of REPLY) { res.write(JSON.stringify({ model: "fake", message: { content: c }, done: false }) + "\n"); await new Promise((r) => setTimeout(r, 150)); }
+      for (const c of reply) { res.write(JSON.stringify({ model: "fake", message: { content: c }, done: false }) + "\n"); await new Promise((r) => setTimeout(r, 150)); }
       res.end(JSON.stringify({ model: "fake", message: { content: "" }, done: true, done_reason: "stop", prompt_eval_count: 42, eval_count: 17 }) + "\n");
     });
   }).listen(11435);
@@ -69,7 +73,7 @@ const REQ = { system: "Sort tabs.", messages: [{ role: "user", content: "1. Taj 
   await popup.waitForSelector("#q");
 
   // Runs one request over the port from the popup; returns the messages with arrival times.
-  const run = (llm, stopAfterMs) => popup.evaluate(async ({ llm, req, stopAfterMs }) => {
+  const run = (llm, stopAfterMs, extra) => popup.evaluate(async ({ llm, req, stopAfterMs }) => {
     await chrome.storage.local.set({ llm });
     return new Promise((resolve) => {
       const t0 = performance.now();
@@ -79,7 +83,7 @@ const REQ = { system: "Sort tabs.", messages: [{ role: "user", content: "1. Taj 
       port.postMessage({ type: "run", req });
       if (stopAfterMs) setTimeout(() => port.postMessage({ type: "stop" }), stopAfterMs);
     });
-  }, { llm, req: REQ, stopAfterMs });
+  }, { llm, req: Object.assign({}, REQ, extra), stopAfterMs });
 
   // Ollama: real streaming
   let got = await run({ provider: "ollama", ollama: { url: "http://localhost:11435", model: "fake", ok: true } });
@@ -87,25 +91,34 @@ const REQ = { system: "Sort tabs.", messages: [{ role: "user", content: "1. Taj 
   let done = got.find((m) => m.type === "done").result;
   check("Ollama: reply arrives in pieces", texts.length === REPLY.length, texts.length + " pieces");
   check("Ollama: first piece arrives well before the end", texts[0].at < got[got.length - 1].at - 400, texts[0].at + " ms vs done at " + got[got.length - 1].at + " ms");
-  check("Ollama: done carries the full text and usage", done.ok && done.text === REPLY.join("") && done.usage.input === 42 && done.usage.output === 17, JSON.stringify(done.usage));
+  check("Ollama: done carries the checked reply and usage", isGoa(done) && done.attempts === 1 && done.usage.input === 42 && done.usage.output === 17, JSON.stringify(done.usage));
   check("Ollama: request had system first, the schema and stream:true", ollamaBody.messages[0].role === "system" && ollamaBody.stream === true && ollamaBody.format.type === "object");
+
+  // Invalid first reply: the worker retries once with the errors, and the popup sees both attempts
+  got = await run({ provider: "ollama", ollama: { url: "http://localhost:11435", model: "fake", ok: true } }, 0, { user: "1. Taj Exotica Goa (please retry)" });
+  done = got.find((m) => m.type === "done").result;
+  const attempts = [...new Set(got.filter((m) => m.type === "text").map((m) => m.attempt))];
+  check("Retry: a bad first reply is retried once and then passes", isGoa(done) && done.attempts === 2 && /tab 7 is not one of the tabs/.test(done.retryErrors[0]), JSON.stringify(done.retryErrors));
+  check("Retry: the second request carried the reply and the errors", ollamaBody.messages.length === 4 && ollamaBody.messages[2].role === "assistant" && /^Your reply failed validation/.test(ollamaBody.messages[3].content));
+  check("Retry: popup gets text tagged attempt 1, then 2", attempts.join() === "1,2", attempts.join());
 
   // Stop mid-stream
   got = await run({ provider: "ollama", ollama: { url: "http://localhost:11435", model: "fake", ok: true } }, 250);
   done = got.find((m) => m.type === "done").result;
-  check("Stop cancels mid-stream and keeps what arrived", !done.ok && done.error === "Stopped." && done.text.length > 0 && done.text.length < REPLY.join("").length, done.error + " / " + done.text.length + " chars");
+  const before = got.filter((m) => m.type === "text").length;
+  check("Stop cancels mid-stream", !done.ok && done.error === "Stopped." && before > 0 && before < REPLY.length, done.error + " / " + before + " pieces");
 
   // Claude through the real SDK in the service worker
   got = await run({ provider: "claude", claude: { key: "sk-ant-test", model: "claude-haiku-5-5", ok: true } });
   done = got.find((m) => m.type === "done").result;
-  check("Claude: SDK streams in the worker", done.ok && done.text === REPLY.join("") && got.filter((m) => m.type === "text").length === REPLY.length, done.error || "");
+  check("Claude: SDK streams in the worker", isGoa(done) && got.filter((m) => m.type === "text").length === REPLY.length, done.error || "");
   check("Claude: usage from the stream", done.ok && done.usage.input === 51 && done.usage.output === 19, JSON.stringify(done.usage));
-  check("Claude: request sent Haiku 5.5, low effort and the JSON schema", !!claudeReq && claudeReq.body.model === "claude-haiku-5-5" && claudeReq.body.output_config.effort === "low" && claudeReq.body.output_config.format.type === "json_schema" && claudeReq.body.stream === true && claudeReq.auth === "Bearer sk-ant-test", JSON.stringify(claudeReq && claudeReq.body));
+  check("Claude: request sent Haiku 5.5, low effort and the JSON schema", !!claudeReq && claudeReq.body.model === "claude-haiku-5-5" && claudeReq.body.output_config.effort === "low" && claudeReq.body.output_config.format.type === "json_schema" && claudeReq.body.stream === true && claudeReq.auth === "Bearer sk-ant-test");
 
   // Gemini through the real SDK in the service worker
   got = await run({ provider: "gemini", gemini: { key: "AIza-test", model: "gemini-3.5-flash-lite", ok: true } });
   done = got.find((m) => m.type === "done").result;
-  check("Gemini: SDK streams in the worker", done.ok && done.text === REPLY.join(""), done.error || "");
+  check("Gemini: SDK streams in the worker", isGoa(done), done.error || "");
   check("Gemini: usage counts thinking tokens as output", done.ok && done.usage.input === 60 && done.usage.output === 22, JSON.stringify(done.usage));
   check("Gemini: request used streamGenerateContent with the JSON schema", !!geminiReq && /gemini-3\.5-flash-lite:streamGenerateContent/.test(geminiReq.url) && geminiReq.body.generationConfig.responseMimeType === "application/json" && !!geminiReq.body.generationConfig.responseJsonSchema, geminiReq && geminiReq.url);
 
