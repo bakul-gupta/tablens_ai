@@ -35,6 +35,10 @@ Sections: A scope, B architecture, C providers, D schema and validation, E promp
 *Why:* the user chose to finish the product (M4, M5, M7) without it. The provider tests and the one real Ollama run (M3) stand in for now.
 *Trade-off:* there are no measured numbers for success rate, valid-reply rate, latency or cost per model. The default models (C3, C4) aren't backed by a comparison.
 
+**A9. v0.3 adds a local decision mode for Ollama (embeddings), planned in `docs/v0.3.md`; a hosted decision model like Jev is set aside for now.** Decided by the user on 18 Dec 2026.
+*Why:* putting a tab in a group is a choice among known options, and the v0.2 live test took 27 s with a language model writing JSON. Embeddings run locally, cost nothing, need no new account and send nothing off the machine. New-group suggestions stay. The language-model mode stays as an option.
+*Revisit when:* the local mode's decisions fall short, or Jev's API and pricing suit a browser extension.
+
 ## B. Architecture
 
 **B1. The two official SDKs are bundled with esbuild into one classic script, `src/vendor/sdk.js`, exposing `globalThis.TLSDK`.** `npm run build` makes it; it isn't committed. Everything else stays plain classic scripts with no build step.

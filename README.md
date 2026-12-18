@@ -24,6 +24,7 @@ docs/    plan and decision log
 
 - [docs/usage.md](docs/usage.md): install, connect a model, sorting, learning, privacy, shortcuts, troubleshooting
 - [docs/idea.md](docs/idea.md): the plan (problem, behaviour, providers, schema, milestones)
+- [docs/v0.3.md](docs/v0.3.md): v0.3 plan (for review): local decision models (embeddings) with Ollama
 - [docs/decisions.md](docs/decisions.md): design decisions and their reasons
 - [docs/screens/](docs/screens/): screenshots used by the usage guide ([settings-model.png](docs/screens/settings-model.png), [popup-suggestions.png](docs/screens/popup-suggestions.png))
 

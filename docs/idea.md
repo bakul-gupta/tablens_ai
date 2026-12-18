@@ -1,6 +1,6 @@
 # TabLens AI: plan
 
-**Status:** shipped v0.2.0 (18 Dec 2026). M1–M5 and M7 done; M6 (benchmark) dropped (A8). Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
+**Status:** shipped v0.2.0 (18 Dec 2026). Next: v0.3, local decision models with Ollama, planned in `docs/v0.3.md` (for review). M1–M5 and M7 done; M6 (benchmark) dropped (A8). Milestones are in §8. Open questions Q1–Q4 decided on 17 Dec (§11).
 
 ## 1. Problem
 
